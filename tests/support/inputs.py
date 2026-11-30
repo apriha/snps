@@ -34,6 +34,18 @@ INPUTS = (
 INPUT_IDS = [f"{kind}-{packaging}" for kind, packaging in INPUTS]
 
 
+_VCF_SAMPLE_COLUMNS = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSample"
+
+
+def vcf_bytes(
+    *rows: str, metadata: tuple[str, ...] = (), columns: str = _VCF_SAMPLE_COLUMNS
+) -> bytes:
+    """Build an ordinary synthetic VCF from declarations, columns and rows."""
+    return (
+        "\n".join(("##fileformat=VCFv4.3", *metadata, columns, *rows)) + "\n"
+    ).encode()
+
+
 def zip_bytes(
     entries: Mapping[str, bytes], compression: int = zipfile.ZIP_DEFLATED
 ) -> bytes:
@@ -144,4 +156,5 @@ def assert_same_data(data, expected) -> None:
     pd.testing.assert_series_equal(data.phased, expected.phased, check_exact=True)
     assert data.source == expected.source
     assert data.build == expected.build
+    assert data.build_original == expected.build_original
     assert data.build_detected == expected.build_detected

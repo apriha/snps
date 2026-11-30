@@ -9,10 +9,10 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from snps.data import SNPData
+from snps.data import SNPData, _all_calls_phased
 from snps.exceptions import UnsupportedFormatError
 from snps.io import Reader, Writer, get_empty_snps_dataframe
-from snps.io.readers import read_file
+from snps.io.readers import _read_file
 from snps.io.readers._source import can_read
 from snps.resources import get_default_provider
 from snps.utils import Parallelizer
@@ -74,6 +74,7 @@ class SNPs:
         """
         self._file = file
         self._only_detect_source = only_detect_source
+        self._unannotated_vcf = False
         self._data = SNPData()
         self._duplicate = get_empty_snps_dataframe()
         self._discrepant_XY = get_empty_snps_dataframe()
@@ -92,7 +93,9 @@ class SNPs:
 
         if file:
             if only_detect_source:
-                d = self._read_raw_data(file, only_detect_source, rsids)
+                d = Reader(
+                    file, only_detect_source=True, resources=self._resources
+                ).read()
                 source = (
                     d["source"].split(", ") if ", " in d["source"] else [d["source"]]
                 )
@@ -102,11 +105,16 @@ class SNPs:
                     source=tuple(source),
                     build=d["build"],
                     build_detected=build_detected,
-                    build_original=d["build"] if build_detected else 0,
+                    build_original=d["build_original"],
                 )
             elif can_read(file):
                 try:
-                    self._data = read_file(file, resources=self._resources, rsids=rsids)
+                    self._data, self._unannotated_vcf = _read_file(
+                        file,
+                        resources=self._resources,
+                        rsids=rsids,
+                        allow_unannotated_vcf=True,
+                    )
                 except UnsupportedFormatError:
                     self._data = SNPData()
 
@@ -501,16 +509,13 @@ class SNPs:
 
     @property
     def unannotated_vcf(self):
-        """Indicates if VCF file is unannotated.
+        """Return whether the input VCF has no record IDs.
 
         Returns
         -------
         bool
         """
-        if self.count == 0 and self.source == "vcf":
-            return True
-
-        return False
+        return self._unannotated_vcf and self.count == 0
 
     @property
     def phased(self):
@@ -521,8 +526,7 @@ class SNPs:
         bool
             ``False`` if no SNP is called
         """
-        called = self._snps["genotype"].notna()
-        return bool(called.any() and self._snps.loc[called, "phased"].all())
+        return _all_calls_phased(self._snps)
 
     @property
     def cluster(self):
@@ -806,11 +810,6 @@ class SNPs:
         if not done already. Moreover, these parameters have no effect if this SNPs
         object does not map to a cluster per
         :meth:`compute_cluster_overlap() <snps.snps.SNPs.compute_cluster_overlap>`.
-
-        References
-        ----------
-        1. The Variant Call Format (VCF) Version 4.3 Specification, 27 Nov 2022,
-           https://samtools.github.io/hts-specs/VCFv4.3.pdf
         """
         return self._save(
             filename=filename,
@@ -825,10 +824,6 @@ class SNPs:
 
     def _filter(self, chrom=""):
         return self._data._filter(chrom)
-
-    def _read_raw_data(self, file, only_detect_source, rsids):
-        r = Reader(file, only_detect_source, self._resources, rsids)
-        return r.read()
 
     def _assign_par_snps(self):
         """Assign PAR SNPs to the X or Y chromosome using SNP position.

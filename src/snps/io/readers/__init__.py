@@ -28,11 +28,17 @@ from snps.io.readers import (
     selfdecode,
     snps_csv,
     tellmegen,
-    vcf,
 )
 from snps.io.readers._common import detect_build_from_comments
-from snps.io.readers._registry import ParseInput, ReaderFormat, detect
+from snps.io.readers._registry import (
+    FileMetadata,
+    Header,
+    ParseInput,
+    ReaderFormat,
+    detect,
+)
 from snps.io.readers._source import InputSource
+from snps.io.vcf.reader import FORMAT as VCF_FORMAT
 from snps.resources import ResourceProvider, get_default_provider
 
 __all__ = ["formats", "read_file"]
@@ -51,7 +57,7 @@ _FORMATS: tuple[ReaderFormat, ...] = (
     _23mofang.FORMAT,
     sano_dtc.FORMAT,
     generic.FORMAT,
-    vcf.FORMAT,
+    VCF_FORMAT,
     genesforgood.FORMAT,
     dnaland.FORMAT,
     selfdecode.FORMAT,
@@ -89,6 +95,16 @@ def _parse_error(
     if advise:
         message += "; check that the file is complete and unmodified"
     return ParseError(message + ".")
+
+
+def _inspect_format(
+    fmt: ReaderFormat, header: Header, name: str
+) -> FileMetadata | None:
+    """Read header metadata and attach the input to malformed declarations."""
+    try:
+        return fmt.inspect(header)
+    except ParseError as exc:
+        raise _parse_error(name, fmt.name, str(exc), advise=False) from exc
 
 
 def _unsupported_layout(name: str, format_name: str) -> UnsupportedFormatError:
@@ -150,7 +166,21 @@ def read_file(
         or its compressed data is corrupt or truncated
 
     Errors raised in a method of ``resources`` pass through unchanged.
+
+    A VCF with no records containing a populated ``ID`` raises ``UnsupportedFormatError``.
     """
+    data, _ = _read_file(file, resources=resources, rsids=rsids)
+    return data
+
+
+def _read_file(
+    file: str | os.PathLike[str] | bytes | BinaryIO,
+    *,
+    resources: ResourceProvider | None = None,
+    rsids: Collection[str] = (),
+    allow_unannotated_vcf: bool = False,
+) -> tuple[SNPData, bool]:
+    """Read a file, with an option for the legacy empty VCF result."""
     with InputSource(file) as source:
         name = source.name
         try:
@@ -167,8 +197,8 @@ def read_file(
                 "check that it is a genotype raw data file."
             )
 
-        file_source = fmt.source(header) if fmt.source is not None else fmt.name
-        if file_source is None:
+        metadata = _inspect_format(fmt, header, name)
+        if metadata is None:
             raise _unsupported_layout(name, fmt.name)
 
         if resources is None:
@@ -178,9 +208,17 @@ def read_file(
             parsed = fmt.parse(ParseInput(source, header, resources, frozenset(rsids)))
             if parsed is None:
                 raise _unsupported_layout(name, fmt.name)
-            build = parsed.build or detect_build_from_comments(
-                header.comments, file_source
-            )
+            if parsed.unannotated_vcf and not allow_unannotated_vcf:
+                raise UnsupportedFormatError(
+                    f"Cannot read {name} (vcf format): no records have a populated ID. "
+                    "Use a genotyped VCF with rsIDs."
+                )
+            build = metadata.build
+            if fmt.metadata is None:
+                build = parsed.build or detect_build_from_comments(header.comments)
+            build_original = metadata.build_original
+            if build_original is None:
+                build_original = build
         except ParseError as exc:
             if source.raised(exc):
                 # its message already names the input
@@ -201,15 +239,11 @@ def read_file(
                 raise
             raise _parse_error(name, fmt.name, _problem(exc)) from exc
 
-    frame = parsed.frame
-    # a parser that reports the whole file as phased yields phased calls
-    if parsed.phased and "phased" not in frame.columns:
-        frame = frame.assign(phased=frame["genotype"].notna())
-
-    return SNPData(
-        frame,
-        build=build,
+    data = SNPData(
+        parsed.frame_with_phase(),
+        build=build or 0,
         build_detected=bool(build),
-        build_original=build,
-        source=tuple(file_source.split(", ")),
+        build_original=build_original or 0,
+        source=tuple(metadata.source.split(", ")),
     )
+    return data, parsed.unannotated_vcf

@@ -52,6 +52,12 @@ def get_empty_snps_dataframe() -> pd.DataFrame:
     return df
 
 
+def _all_calls_phased(frame: pd.DataFrame) -> bool:
+    """Return whether at least one genotype was called and every call is phased."""
+    called = frame["genotype"].notna()
+    return bool(called.any() and frame.loc[called, "phased"].all())
+
+
 @dataclass(frozen=True, eq=False)
 class SNPData:
     """Immutable container for a normalized SNP frame and its core metadata.

@@ -1,8 +1,9 @@
 """Tests for how ``read_file`` reads positions.
 
 The VCF, PLINK, CircleDNA and generic readers accept a position whose value is a
-whole number from 0 to 4294967295, such as ``102`` or ``102.0``, and raise
-``ParseError`` for any other position.
+whole number up to 4294967295, such as ``102`` or ``102.0``, and raise
+``ParseError`` for any other position. VCF positions start at 1, while the other
+layouts tested here accept 0.
 """
 
 import re
@@ -81,6 +82,11 @@ def read(layout, pos):
 def test_accepted_position(layout, text):
     source, _ = LAYOUTS[layout]
     expected = ACCEPTED[text]
+
+    if layout == "vcf" and expected == 0:
+        with pytest.raises(ParseError, match="position for rs2 must be positive"):
+            read(layout, text)
+        return
 
     data = read(layout, text)
 

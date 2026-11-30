@@ -1,23 +1,22 @@
 import os
-import shutil
 import tempfile
 from pathlib import Path
 from unittest import TestCase
 
 import numpy as np
-import pandas as pd
 
 from snps import SNPs
 from snps.resources import set_default_provider
 from snps.testing import SNPsTestMixin, create_simulated_snp_df
-from snps.utils import gzip_file
 from tests.support import FakeResources, chip_clusters_df, low_quality_snps_df
 from tests.support import data as _data
-from tests.support.cases import ReadCase, assert_matches_case, assert_normalized_frame
+from tests.support.cases import ReadCase, assert_matches_case, mixed_phase_snps
 from tests.support.inputs import INPUTS, given_as, package
 
 
 class BaseSNPsTestCase(SNPsTestMixin, TestCase):
+    mixed_phase_snps = staticmethod(mixed_phase_snps)
+
     def simulate_snps(
         self,
         chrom="1",
@@ -130,31 +129,6 @@ class BaseSNPsTestCase(SNPsTestMixin, TestCase):
             genotype=["AA", "AA", "AA"],
         )
 
-    def generic_snps_vcf(self):
-        df = self.generic_snps()
-        return pd.concat(
-            [
-                df,
-                self.create_snp_df(
-                    rsid=["rs" + str(i) for i in range(12, 18)],
-                    chrom=["1"] * 6,
-                    pos=list(range(112, 118)),
-                    genotype=[np.nan] * 6,
-                ),
-            ]
-        )
-
-    def mixed_phase_snps(self, deduplicate=True):
-        """SNPs of ``tests/input/testvcf_mixed_phase.vcf``, with a ``phased`` column."""
-        df = self.create_snp_df(
-            rsid=["rs1", "rs2", "rs3", "rs4", "rs5", "rs6", "rs7", "rs8", "rs3"],
-            chrom=["1"] * 9,
-            pos=list(range(101, 110)),
-            genotype=["AA", "CC", "GT", "TC", np.nan, "GC", "CT", "TA", "AC"],
-        ).assign(phased=[True, False, True, True, False, False, True, False, False])
-        # deduplication drops the second rs3
-        return df.iloc[:-1] if deduplicate else df
-
     def run_parsing_tests(
         self, file, source, phased=False, build=37, build_detected=False, snps_df=None
     ):
@@ -173,120 +147,6 @@ class BaseSNPsTestCase(SNPsTestMixin, TestCase):
                 directory = Path(tmpdir) / f"{kind}-{packaging}"
                 with given_as(package(Path(file), packaging, directory), kind) as f:
                     assert_matches_case(SNPs(f), case)
-
-    def run_parsing_tests_vcf(
-        self,
-        file,
-        source="vcf",
-        phased=False,
-        unannotated=False,
-        rsids=(),
-        build=37,
-        build_detected=False,
-        snps_df=None,
-    ):
-        # https://samtools.github.io/hts-specs/VCFv4.3.pdf
-        # this tests for homozygous snps, heterozygous snps, multiallelic snps,
-        # phased snps, and snps with missing rsID
-        self.make_parsing_assertions_vcf(
-            self.parse_file(file, rsids),
-            source,
-            phased,
-            unannotated,
-            rsids,
-            build,
-            build_detected,
-            snps_df,
-        )
-        self.make_parsing_assertions_vcf(
-            self.parse_bytes(file, rsids),
-            source,
-            phased,
-            unannotated,
-            rsids,
-            build,
-            build_detected,
-            snps_df,
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            base = os.path.basename(file)
-            dest = os.path.join(tmpdir, f"{base}.gz")
-            gzip_file(file, dest)
-            self.make_parsing_assertions_vcf(
-                self.parse_file(dest, rsids),
-                source,
-                phased,
-                unannotated,
-                rsids,
-                build,
-                build_detected,
-                snps_df,
-            )
-            self.make_parsing_assertions_vcf(
-                self.parse_bytes(dest, rsids),
-                source,
-                phased,
-                unannotated,
-                rsids,
-                build,
-                build_detected,
-                snps_df,
-            )
-            # remove .gz extension
-            shutil.move(dest, dest[:-3])
-            self.make_parsing_assertions_vcf(
-                self.parse_file(dest[:-3], rsids),
-                source,
-                phased,
-                unannotated,
-                rsids,
-                build,
-                build_detected,
-                snps_df,
-            )
-
-    def make_normalized_dataframe_assertions(self, df):
-        assert_normalized_frame(df)
-
-    def parse_file(self, file, rsids=()):
-        return SNPs(file, rsids=rsids)
-
-    def parse_bytes(self, file, rsids=()):
-        with open(file, "rb") as f:
-            return SNPs(f.read(), rsids=rsids)
-
-    def make_parsing_assertions_vcf(
-        self, snps, source, phased, unannotated, rsids, build, build_detected, snps_df
-    ):
-        if snps_df is None:
-            snps_df = self.generic_snps_vcf()
-
-        self.assertEqual(snps.source, source)
-
-        if unannotated:
-            self.assertTrue(snps.unannotated_vcf)
-            self.assertEqual(0, snps.count)
-        else:
-            self.assertFalse(snps.unannotated_vcf)
-            (
-                self.assert_frame_equal_with_string_index(
-                    snps.snps, snps_df.loc[rsids], check_exact=True
-                )
-                if rsids
-                else self.assert_frame_equal_with_string_index(
-                    snps.snps, snps_df, check_exact=True
-                )
-            )
-
-        self.assertTrue(snps.phased) if phased else self.assertFalse(snps.phased)
-        self.assertEqual(snps.build, build)
-        (
-            self.assertTrue(snps.build_detected)
-            if build_detected
-            else self.assertFalse(snps.build_detected)
-        )
-        self.make_normalized_dataframe_assertions(snps.snps)
 
     def get_low_quality_snps(self, pos=(104, 106, 1001), cluster="c1"):
         return low_quality_snps_df(pos=pos, cluster=cluster)

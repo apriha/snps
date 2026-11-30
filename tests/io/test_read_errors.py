@@ -13,7 +13,7 @@ from snps.io import Reader
 from snps.io.readers import read_file
 from snps.io.readers._registry import ReaderFormat
 from tests.support import FakeResources
-from tests.support.inputs import TEXT_READERS, given_as, text_reader
+from tests.support.inputs import TEXT_READERS, given_as, text_reader, vcf_bytes
 
 VCF_COLUMNS = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
 
@@ -328,3 +328,75 @@ def test_snps_passes_provider_error_through(exc):
     with pytest.raises(type(exc)) as info:
         SNPs(GSA_NEEDING_PROVIDER.encode(), resources=RaisingResources(exc))
     assert info.value is exc
+
+
+def test_vcf_header_only_without_samples_is_unannotated():
+    content = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    with pytest.raises(UnsupportedFormatError, match="vcf format.*rsIDs"):
+        read_file(content)
+    assert SNPs(content).unannotated_vcf
+
+
+@pytest.mark.parametrize(
+    ("metadata", "evidence"),
+    [
+        (("##contig=<ID=chr1,length=249250621,assembly=GRCh38>",), ("chr1",)),
+        (("##contig=<ID=chr1,assembly=GRCh38,length=249250621>",), ("chr1",)),
+        (("##reference=GRCh37", "##reference=GRCh38"), ("reference",)),
+        (
+            (
+                "##contig=<ID=chr1,length=249250621>",
+                "##contig=<ID=chr2,length=242193529>",
+            ),
+            ("chr1", "chr2"),
+        ),
+        (
+            ("##detectedOriginalBuild=B37", "##detectedOriginalBuild=GRCh38"),
+            ("original build",),
+        ),
+    ],
+)
+def test_vcf_conflicting_build_evidence(tmp_path, metadata, evidence):
+    path = tmp_path / "conflict.vcf"
+    path.write_bytes(vcf_bytes(metadata=metadata))
+    for reader in (read_file, lambda file: SNPs(file, only_detect_source=True)):
+        with pytest.raises(
+            ParseError, match=r"Conflicting VCF (original )?build"
+        ) as exc:
+            reader(path)
+        message = str(exc.value)
+        assert str(path) in message
+        assert "37" in message
+        assert "38" in message
+        assert all(label in message for label in evidence)
+
+
+@pytest.mark.parametrize(
+    ("fields", "sample", "problem"),
+    [
+        ("GT:GT", "0/0:0/1", "duplicate keys"),
+        ("GT", "0/1:7", "more fields than FORMAT"),
+        ("DP", "6:7", "more fields than FORMAT"),
+        ("GT", "-1/0", "invalid allele index"),
+        ("GT", "2/0", "invalid allele index"),
+        ("GT", ".|2", "invalid allele index"),
+        ("GT", "0/1/0", "more than two alleles"),
+    ],
+)
+def test_vcf_invalid_genotype_fields(tmp_path, fields, sample, problem):
+    path = tmp_path / "malformed.vcf"
+    path.write_bytes(vcf_bytes(f"1\t101\trs1\tA\tT\t.\t.\t.\t{fields}\t{sample}"))
+    with pytest.raises(ParseError, match=problem) as exc:
+        read_file(path)
+    assert str(path) in str(exc.value)
+    assert "vcf format" in str(exc.value)
+
+
+def test_vcf_contig_rejects_duplicate_assembly_fields(tmp_path):
+    contig = "##contig=<ID=1,assembly=GRCh37,ASSEMBLY=GRCh38>"
+    path = tmp_path / "duplicate.vcf"
+    path.write_bytes(vcf_bytes(metadata=(contig,)))
+    with pytest.raises(ParseError, match="repeats field 'assembly'") as exc:
+        read_file(path)
+    assert str(path) in str(exc.value)
+    assert contig in str(exc.value)

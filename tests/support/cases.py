@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from pandas.api.types import is_object_dtype, is_string_dtype, is_unsigned_integer_dtype
 
@@ -38,6 +39,10 @@ class ReadCase:
         expected build
     build_detected : bool
         whether the build is expected to be detected
+    rsids : tuple of str
+        rsIDs to extract, or empty for all
+    unannotated_vcf : bool
+        whether the VCF has no records annotated with rsIDs
     """
 
     id: str
@@ -47,6 +52,8 @@ class ReadCase:
     phased: bool = False
     build: int = 37
     build_detected: bool = False
+    rsids: tuple[str, ...] = ()
+    unannotated_vcf: bool = False
 
     def path(self, directory: Path) -> Path:
         """Return the path of the file, writing a generated file to ``directory``."""
@@ -60,6 +67,44 @@ class ReadCase:
 def generic_snps() -> pd.DataFrame:
     """SNPs of most fixtures: rs1 to rs8 on chromosome 1, rs5 not called."""
     return SNPsTestMixin().generic_snps()
+
+
+def generic_snps_vcf() -> pd.DataFrame:
+    """Expected normalized SNPs in the ordinary VCF fixtures."""
+    return pd.concat(
+        [
+            generic_snps(),
+            create_snp_df(
+                rsid=[f"rs{i}" for i in range(12, 18)],
+                chrom=["1"] * 6,
+                pos=list(range(112, 118)),
+                genotype=[np.nan] * 6,
+            ),
+        ]
+    )
+
+
+def mixed_phase_snps(deduplicate=True) -> pd.DataFrame:
+    """Expected mixed phase rows in file order, with optional rsID deduplication."""
+    frame = create_snp_df(
+        rsid=["rs1", "rs2", "rs3", "rs4", "rs5", "rs6", "rs7", "rs8", "rs3"],
+        chrom=["1"] * 9,
+        pos=list(range(101, 110)),
+        genotype=["AA", "CC", "GT", "TC", np.nan, "GC", "CT", "TA", "AC"],
+    ).assign(phased=[True, False, True, True, False, False, True, False, False])
+    return frame.iloc[:-1] if deduplicate else frame
+
+
+def _mixed_phase_frame() -> pd.DataFrame:
+    return mixed_phase_snps().drop(columns="phased")
+
+
+def _restricted_vcf() -> pd.DataFrame:
+    return generic_snps_vcf().loc[["rs1", "rs2"]]
+
+
+def _empty_vcf() -> pd.DataFrame:
+    return generic_snps_vcf().iloc[:0]
 
 
 def homozygous_snps(count: int) -> pd.DataFrame:
@@ -193,6 +238,23 @@ CASES = (
     ReadCase("sano", "sano.txt", "Sano", generic_snps),
     ReadCase("sano_dtc", "sano_dtc.txt", "Sano", generic_snps),
     ReadCase("sano_dtc_no_comments", "sano_dtc_no_comments.txt", "Sano", generic_snps),
+    ReadCase("vcf", "testvcf.vcf", "vcf", generic_snps_vcf),
+    ReadCase("vcf_chr_prefix", "testvcf_chr_prefix.vcf", "vcf", generic_snps_vcf),
+    ReadCase("vcf_multi_sample", "testvcf_multi_sample.vcf", "vcf", generic_snps_vcf),
+    ReadCase(
+        "vcf_float_positions", "testvcf_float_positions.vcf", "vcf", generic_snps_vcf
+    ),
+    ReadCase("vcf_phased", "testvcf_phased.vcf", "vcf", generic_snps_vcf, phased=True),
+    ReadCase("vcf_mixed_phase", "testvcf_mixed_phase.vcf", "vcf", _mixed_phase_frame),
+    ReadCase("vcf_rsids", "testvcf.vcf", "vcf", _restricted_vcf, rsids=("rs1", "rs2")),
+    ReadCase(
+        "unannotated_vcf",
+        "unannotated_testvcf.vcf",
+        "vcf",
+        _empty_vcf,
+        build=0,
+        unannotated_vcf=True,
+    ),
 )
 
 
@@ -209,6 +271,7 @@ def assert_normalized_frame(df: pd.DataFrame) -> None:
 def assert_matches_case(snps, case: ReadCase) -> None:
     """Assert that the ``SNPs`` read from the file of a case are what it expects."""
     assert snps.source == case.source
+    assert snps.unannotated_vcf is case.unannotated_vcf
     assert_frame_equal_with_string_index(snps.snps, case.expected(), check_exact=True)
     assert snps.phased is case.phased
     assert snps.build == case.build

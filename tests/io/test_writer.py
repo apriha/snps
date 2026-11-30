@@ -1,10 +1,18 @@
+import gzip
 import os
 import tempfile
+from io import StringIO
+from pathlib import Path
 
 import numpy as np
+import pytest
 
 from snps import SNPs
+from snps.io.readers import read_file
 from tests import BaseSNPsTestCase
+from tests.support import FakeResources
+from tests.support.cases import generic_snps_vcf
+from tests.support.inputs import vcf_bytes
 
 
 class TestWriter(BaseSNPsTestCase):
@@ -40,7 +48,9 @@ class TestWriter(BaseSNPsTestCase):
 
                 # the generated VCF records the reference assembly in its contig lines,
                 # so the build is detected when the output is re-parsed
-                self.run_parsing_tests_vcf(output, build_detected=True)
+                self.run_parsing_tests(
+                    output, "vcf", snps_df=generic_snps_vcf(), build_detected=True
+                )
         else:
             with tempfile.TemporaryDirectory() as tmpdir:
                 snps = SNPs("tests/input/generic.csv", output_dir=tmpdir)
@@ -105,6 +115,27 @@ class TestWriter(BaseSNPsTestCase):
             chrom_prefix="chr",
         )
 
+    def test_vcf_chrom_prefix_keeps_autosomal_no_call_diploid(self):
+        s = SNPs("tests/input/testvcf.vcf")
+        with StringIO() as output:
+            self.assertIs(s.to_vcf(output, chrom_prefix="chr[X]"), output)
+            records = [
+                line.rstrip().split("\t") for line in output if not line.startswith("#")
+            ]
+        missing = next(record for record in records if record[2] == "rs5")
+        self.assertEqual(missing[0], "chr[X]1")
+        self.assertEqual(missing[-1], "./.")
+
+    def test_to_vcf_rejects_chromosome_with_every_call_outside_reference(self):
+        s = SNPs("tests/input/testvcf.vcf")
+        s._snps.loc[s._snps["genotype"].notna(), "pos"] = 118
+        with StringIO() as output:
+            with pytest.raises(
+                ValueError, match="No callable VCF sites remain on chromosome 1"
+            ):
+                s.to_vcf(output)
+            self.assertEqual(output.getvalue(), "")
+
     def test_save_snps_false_positive_build(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             snps = SNPs("tests/input/generic.csv", output_dir=tmpdir)
@@ -142,7 +173,9 @@ class TestWriter(BaseSNPsTestCase):
             with open(output, "w") as f:
                 f.write(s)
 
-            self.run_parsing_tests_vcf(output, build_detected=True)
+            self.run_parsing_tests(
+                output, "vcf", snps_df=generic_snps_vcf(), build_detected=True
+            )
 
     def test_save_snps_vcf_discrepant_pos(self):
         with tempfile.TemporaryDirectory() as tmpdir1:
@@ -170,8 +203,8 @@ class TestWriter(BaseSNPsTestCase):
                 check_exact=True,
             )
 
-            expected = self.generic_snps_vcf().drop(["rs1", "rs17"])
-            self.run_parsing_tests_vcf(output, snps_df=expected, build_detected=True)
+            expected = generic_snps_vcf().drop(["rs1", "rs17"])
+            self.run_parsing_tests(output, "vcf", snps_df=expected, build_detected=True)
 
     def test_save_snps_vcf_phased(self):
         with tempfile.TemporaryDirectory() as tmpdir1:
@@ -184,7 +217,13 @@ class TestWriter(BaseSNPsTestCase):
             self.assertEqual(s.to_vcf(), output)
 
             # read saved VCF
-            self.run_parsing_tests_vcf(output, phased=True, build_detected=True)
+            self.run_parsing_tests(
+                output,
+                "vcf",
+                snps_df=generic_snps_vcf(),
+                phased=True,
+                build_detected=True,
+            )
 
     def test_to_vcf_mixed_phase(self):
         # each SNP is written with its own phase, and reads back unchanged
@@ -219,7 +258,7 @@ class TestWriter(BaseSNPsTestCase):
             # save phased data to TSV
             self.assertEqual(s.to_tsv(), dest)
             # read saved TSV
-            self.run_parsing_tests_vcf(dest, phased=True)
+            self.run_parsing_tests(dest, "vcf", snps_df=generic_snps_vcf(), phased=True)
 
     def run_vcf_qc_test(
         self, expected_output, vcf_qc_only, vcf_qc_filter, cluster="c1"
@@ -404,3 +443,101 @@ rs1,1,101,DI
                     case["output_includes_ins"],
                     case["output_includes_del"],
                 )
+
+
+class XYMTReferenceResources(FakeResources):
+    """Synthetic GRCh37 FASTA for X, Y and the full mitochondrial length."""
+
+    def _fetch(self, url, filename):
+        path = Path(filename)
+        if path.suffixes[-2:] != [".fa", ".gz"]:
+            return super()._fetch(url, filename)
+        chrom = path.name.split(".")[-3]
+        if chrom not in {"X", "Y", "MT"}:
+            return super()._fetch(url, filename)
+
+        start, end = (1, 16_569) if chrom == "MT" else (101, 102)
+        destination = Path(self._resources_dir) / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(destination, "wt", encoding="ascii") as fasta:
+            fasta.write(f">synthetic chromosome:{chrom}:{start}:{end}\n")
+            fasta.write("A" * (end - start + 1) + "\n")
+        return str(destination)
+
+
+@pytest.mark.parametrize(
+    ("x_call", "x_no_call", "x_genotype"),
+    [("0", ".", "A"), ("1|0", "./.", "TA")],
+)
+def test_vcf_writes_one_copy_and_phased_calls_on_x_y_and_mt(
+    tmp_path, x_call, x_no_call, x_genotype
+):
+    calls = {"X": (x_call, x_no_call), "Y": ("0", "."), "MT": ("1", ".")}
+    records = [
+        f"{chrom}\t{pos}\trs{chrom}{pos}\tA\tT\t.\t.\t.\tGT\t{gt}"
+        for chrom, (call, _) in calls.items()
+        for pos, gt in ((101, call), (102, "."))
+    ]
+    snps = SNPs(
+        vcf_bytes(*records, metadata=("##reference=GRCh37",)),
+        resources=XYMTReferenceResources(resources_dir=tmp_path),
+    )
+    with StringIO() as output:
+        assert snps.to_vcf(output, chrom_prefix="chr") is output
+        vcf = output.getvalue()
+
+    mt = next(
+        line for line in vcf.splitlines() if line.startswith("##contig=<ID=chrMT,")
+    )
+    assert ",length=16569,assembly=B37," in mt
+    rows = [line.split("\t") for line in vcf.splitlines() if not line.startswith("#")]
+    assert [(row[0], row[1], row[3], row[-1]) for row in rows] == [
+        (f"chr{chrom}", pos, "A", gt)
+        for chrom, (call, no_call) in calls.items()
+        for pos, gt in (("101", call), ("102", no_call))
+    ]
+
+    data = read_file(vcf.encode())
+    assert data.build == 37
+    assert data.build_detected
+    assert data.frame["genotype"].dropna().tolist() == [x_genotype, "A", "T"]
+    assert data.phased.tolist() == [x_call == "1|0", False, False, False, False, False]
+
+
+@pytest.mark.parametrize(
+    ("override", "alt"), [(None, "."), ("", ""), ("<UNAVAILABLE>", "<UNAVAILABLE>")]
+)
+def test_vcf_alt_unavailable_override(override, alt):
+    snps = SNPs("tests/input/testvcf.vcf")
+    with StringIO() as output:
+        snps.to_vcf(output, alt_unavailable=override)
+        vcf = output.getvalue()
+    records = [
+        line.split("\t") for line in vcf.splitlines() if not line.startswith("#")
+    ]
+    assert records[0][4] == alt
+    assert records[0][-1] == "0/0"
+    if override == "":
+        data = read_file(vcf.encode())
+        assert data.frame.loc["rs1", "genotype"] == "AA"
+
+
+def test_vcf_indel_header_keeps_supported_record_with_shared_id():
+    snps = SNPs(
+        vcf_bytes(
+            "1\t101\trs1\tA\t<DEL>\t.\t.\t.\tGT\t0/1",
+            "scaffold\t101\trs1\tA\tT\t.\t.\t.\tGT\t0/1",
+            metadata=("##reference=GRCh37",),
+        ),
+        deduplicate=False,
+    )
+    with StringIO() as output:
+        snps.to_vcf(output)
+        vcf = output.getvalue()
+
+    assert '##ALT=<ID=DEL,Description="Deletion relative to the reference">' in vcf
+    assert "##INFO=<ID=SVTYPE," in vcf
+    assert "##INFO=<ID=IMPRECISE," in vcf
+    assert [line for line in vcf.splitlines() if not line.startswith("#")] == [
+        "1\t101\trs1\tA\t<DEL>\t.\t.\tSVTYPE=DEL;IMPRECISE\tGT\t0/1"
+    ]

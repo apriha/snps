@@ -63,11 +63,29 @@ class ParsedData:
         whether the whole file is phased
     build : int
         build found in the file itself, or 0
+    unannotated_vcf : bool
+        whether a VCF had no records with a populated ID
     """
 
     frame: pd.DataFrame
     phased: bool = False
     build: int = 0
+    unannotated_vcf: bool = False
+
+    def frame_with_phase(self) -> pd.DataFrame:
+        """Include phase for called genotypes when the parser reports whole-file phase."""
+        if self.phased and "phased" not in self.frame.columns:
+            return self.frame.assign(phased=self.frame["genotype"].notna())
+        return self.frame
+
+
+@dataclass(frozen=True, slots=True)
+class FileMetadata:
+    """Source label, coordinate build and original build found in the header."""
+
+    source: str
+    build: int | None = None
+    build_original: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,12 +103,22 @@ class ReaderFormat:
     source : callable or None
         returns the source to report for a header: ``""`` if the file does not
         name one, or None if its layout is not supported
+    metadata : callable or None
+        optional format-specific header metadata, including the build
     """
 
     name: str
     detect: Callable[[Header], bool]
     parse: Callable[[ParseInput], ParsedData | None]
     source: Callable[[Header], str | None] | None = None
+    metadata: Callable[[Header], FileMetadata] | None = None
+
+    def inspect(self, header: Header) -> FileMetadata | None:
+        """Return the source and any structured metadata, if the layout is supported."""
+        if self.metadata is not None:
+            return self.metadata(header)
+        source = self.source(header) if self.source is not None else self.name
+        return FileMetadata(source) if source is not None else None
 
 
 def detect(header: Header, formats: Sequence[ReaderFormat]) -> ReaderFormat | None:

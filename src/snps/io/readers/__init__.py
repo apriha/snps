@@ -45,6 +45,8 @@ __all__ = ["formats", "read_file"]
 
 # detection uses the first format that claims a header, and several claims overlap
 _FORMATS: tuple[ReaderFormat, ...] = (
+    snps_csv.FORMAT,
+    VCF_FORMAT,
     _23andme.FORMAT,
     ancestry.FORMAT,
     ftdna.FTDNA,
@@ -52,12 +54,10 @@ _FORMATS: tuple[ReaderFormat, ...] = (
     myheritage.FORMAT,
     livingdna.FORMAT,
     mapmygenome.FORMAT,
-    snps_csv.FORMAT,
     tellmegen.FORMAT,
     _23mofang.FORMAT,
     sano_dtc.FORMAT,
     generic.FORMAT,
-    VCF_FORMAT,
     genesforgood.FORMAT,
     dnaland.FORMAT,
     selfdecode.FORMAT,

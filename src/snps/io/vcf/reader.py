@@ -33,6 +33,9 @@ from snps.io.vcf._common import (
 logger = logging.getLogger(__name__)
 _CONTIG_SEPARATOR = re.compile(r',(?=(?:(?:[^"\\]|\\.)*"(?:(?:[^"\\]|\\.)*"))*[^"]*$)')
 _PHASE_SET = re.compile(r"[+-]?[0-9]+")
+_FILEFORMAT = re.compile(r"##fileformat=VCFv[0-9]+\.[0-9]+(?:\r?\n)?")
+_CONTIG_VALUE = re.compile(r"<[^=<>]+=[^\r\n]+>")
+_REQUIRED_COLUMNS = ("CHROM", "POS", "ID", "REF", "ALT")
 
 
 def _contig_fields(value: str, line: str) -> dict[str, str]:
@@ -52,19 +55,26 @@ def _contig_fields(value: str, line: str) -> dict[str, str]:
     return fields
 
 
+def _declaration(line: str) -> tuple[str, str] | None:
+    """Split a VCF metadata line into a normalized key and its value."""
+    if not line.startswith("##"):
+        return None
+    key, equals, value = line[2:].partition("=")
+    if not equals:
+        return None
+    return key.strip().casefold(), value.strip()
+
+
 def metadata(header: Header) -> FileMetadata:
     """Read structured source and build declarations from a VCF header."""
     company = ""
     original = None
     evidence: list[tuple[str, set[int]]] = []
     for line in header.comments.splitlines():
-        if not line.startswith("##"):
+        declaration = _declaration(line)
+        if declaration is None:
             continue
-        key, equals, value = line[2:].partition("=")
-        if not equals:
-            continue
-        key = key.strip().casefold()
-        value = value.strip()
+        key, value = declaration
         if key == "detectedcompany" and not company:
             company = value.removeprefix('"').removesuffix('"')
         elif key == "detectedoriginalbuild":
@@ -102,6 +112,11 @@ def metadata(header: Header) -> FileMetadata:
     return FileMetadata(company or "vcf", build, original)
 
 
+def _column_names(line: str) -> list[str]:
+    """Split a VCF column header after removing its leading hash marker."""
+    return line.removeprefix("#").split("\t")
+
+
 @dataclass(frozen=True, slots=True)
 class _Columns:
     count: int
@@ -116,9 +131,9 @@ class _Columns:
 
     @classmethod
     def from_header(cls, line: str) -> _Columns:
-        columns = line.removeprefix("#").split("\t")
+        columns = _column_names(line)
         named = {name: columns.index(name) for name in VCF_COLUMNS if name in columns}
-        for name in ("CHROM", "POS", "ID", "REF", "ALT"):
+        for name in _REQUIRED_COLUMNS:
             if name not in named:
                 raise ParseError(f"VCF column header is missing {name}")
         fixed = set(named.values())
@@ -180,7 +195,7 @@ def parse(parse_input: ParseInput) -> ParsedData:
         for line_number, raw in enumerate(file, 1):
             line = raw.rstrip("\n")
             if line.startswith("#") and not line.startswith("##"):
-                names = line[1:].split("\t")
+                names = _column_names(line)
                 if "CHROM" in names or len(names) >= len(VCF_COLUMNS):
                     column_header = line
                     columns = None
@@ -245,8 +260,27 @@ def parse(parse_input: ParseInput) -> ParsedData:
 
 
 def _detect(header: Header) -> bool:
-    comments = header.comments.lower()
-    return "vcf" in comments or "##contig" in comments
+    if not header.first_line.startswith("##"):
+        return False
+    if _FILEFORMAT.fullmatch(header.first_line):
+        return True
+    lines = iter(header.comments.replace("\r\n", "\n").split("\n"))
+    for line in lines:
+        declaration = _declaration(line)
+        if "\r" in line or declaration is None:
+            continue
+        key, value = declaration
+        if key == "contig" and _CONTIG_VALUE.fullmatch(value):
+            break
+    else:
+        return False
+
+    for line in lines:
+        if line.startswith("#") and not line.startswith("##") and "\r" not in line:
+            columns = _column_names(line)
+            if all(columns) and all(name in columns for name in _REQUIRED_COLUMNS):
+                return True
+    return False
 
 
 FORMAT = ReaderFormat(name="vcf", detect=_detect, parse=parse, metadata=metadata)

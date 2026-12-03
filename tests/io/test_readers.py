@@ -35,6 +35,7 @@ FORMAT_NAMES = [
     "Mapmygenome",
     "tellmeGen",
     "23Mofang",
+    "ADNTRO",
     "sano_dtc",
     "generic",
     "GenesForGood",

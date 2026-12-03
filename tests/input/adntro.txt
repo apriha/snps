@@ -1,0 +1,14 @@
+# ADNTRO GENETICS file generated at: Thu, 01 Jan 2026 00:00:00 GMT
+#
+#    ||   Below is a text version of your data. Fields are TAB-separated
+#   _;|   We are using reference human assembly build 37.
+#
+# rsid chromosome position genotype
+rs1	1	101	AA
+rs2	1	102	CC
+rs3	1	103	GG
+rs4	1	104	TT
+rs5	1	105	--
+rs6	1	106	GC
+rs7	1	107	TC
+rs8	1	108	AT

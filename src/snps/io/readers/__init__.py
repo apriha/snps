@@ -28,6 +28,7 @@ from snps.io.readers import (
     selfdecode,
     snps_csv,
     tellmegen,
+    wegene,
 )
 from snps.io.readers._common import detect_build_from_comments
 from snps.io.readers._registry import (
@@ -56,6 +57,7 @@ _FORMATS: tuple[ReaderFormat, ...] = (
     mapmygenome.FORMAT,
     tellmegen.FORMAT,
     _23mofang.FORMAT,
+    wegene.FORMAT,
     sano_dtc.FORMAT,
     generic.FORMAT,
     genesforgood.FORMAT,

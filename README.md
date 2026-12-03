@@ -69,6 +69,7 @@ genotype files from the following DNA testing sources:
 - [Sano Genetics](https://sanogenetics.com)
 - [SelfDecode](https://selfdecode.com)
 - [tellmeGen](https://www.tellmegen.com)
+- [WeGene](https://www.wegene.com)
 
 For VCF files, `snps` reads the first sample and skips records without a variant
 ID (`ID`). gVCF reference blocks are unsupported.

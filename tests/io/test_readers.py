@@ -45,6 +45,7 @@ FORMAT_NAMES = [
     "GSA",
     "CircleDNA",
     "PLINK",
+    "generic_comments",
 ]
 
 VCF_HEADER = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE"
@@ -371,3 +372,42 @@ def test_reader_text_stream(kind, only_detect_source):
     text = (INPUT / "23andme.txt").read_text()
     with text_reader(kind, text) as f:
         assert_empty_result(read(f, only_detect_source))
+
+
+UNKNOWN_SOURCE = (
+    b"# invented\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t101\tAA\n"
+)
+
+
+def test_unknown_source_is_read_with_a_warning(caplog):
+    d = read(UNKNOWN_SOURCE)
+    assert d["source"] == "generic"
+    assert d["snps"].loc["rs1"].tolist() == ["1", 101, "AA"]
+    assert "unknown source" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [b"#rsid chromosome position genotype", b"# RSID\tCHROMOSOME\tPOSITION\tGENOTYPE"],
+)
+def test_unknown_source_column_line_variants(columns):
+    data = b"# invented\r\n" + columns + b"\r\nrs1\t1\t101\tAA\r\n"
+    assert read(data)["snps"].loc["rs1"].tolist() == ["1", 101, "AA"]
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        b"# invented\n",
+        b"# rsid\tchromosome\tposition\tallele1\tallele2\n",
+        b"# invented\n# rsid\tchromosome\tposition\tgenotype\n# more\n",
+    ],
+)
+def test_unknown_source_without_column_line_last_is_not_read(comments):
+    data = b"# first\n" + comments + b"rs1\t1\t101\tAA\n"
+    assert_empty_result(read(data))
+
+
+def test_known_source_gives_no_unknown_source_warning(caplog):
+    read(b"# 23andMe\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t101\tAA\n")
+    assert "unknown source" not in caplog.text

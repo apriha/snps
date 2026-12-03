@@ -18,6 +18,7 @@ from snps.io.readers import (
     dnaland,
     ftdna,
     generic,
+    generic_comments,
     genesforgood,
     gsa,
     livingdna,
@@ -66,6 +67,8 @@ _FORMATS: tuple[ReaderFormat, ...] = (
     gsa.GSA,
     circledna.FORMAT,
     plink.FORMAT,
+    # last, so that it only claims files that no other format does
+    generic_comments.FORMAT,
 )
 
 

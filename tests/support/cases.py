@@ -198,6 +198,7 @@ CASES = (
     ),
     ReadCase("generic_csv", "generic.csv", "generic", generic_snps),
     ReadCase("generic_tsv", "generic.tsv", "generic", generic_snps),
+    ReadCase("generic_comments", "generic_comments.txt", "generic", generic_snps),
     ReadCase(
         "generic_extra_column", "generic_extra_column.tsv", "generic", generic_snps
     ),

@@ -56,6 +56,7 @@ genotype files from the following DNA testing sources:
 
 - [23andMe](https://www.23andme.com)
 - [23Mofang](https://www.23mofang.com)
+- [ADNTRO](https://adntro.com)
 - [Ancestry](https://www.ancestry.com)
 - [CircleDNA](https://circledna.com/)
 - [Código 46](https://codigo46.com.mx)
@@ -156,7 +157,7 @@ can be inspected via properties of the `SNPs` object:
 >>> len(s.discrepant_merge_positions)
 27
 >>> len(s.discrepant_merge_genotypes)
-156
+154
 ```
 
 ### Remap SNPs

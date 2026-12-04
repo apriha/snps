@@ -182,12 +182,15 @@ CASES = (
     ),
     ReadCase("codigo46", "codigo46.txt", "Codigo46", generic_snps),
     ReadCase("tellmeGen", "tellmeGen.txt", "tellmeGen", generic_snps),
+    ReadCase("tellmeGen_comments", "tellmeGen_comments.txt", "tellmeGen", generic_snps),
     ReadCase("DNALand", "DNALand.txt", "DNA.Land", generic_snps),
     # only called genotypes
     ReadCase("circledna", "circledna.txt", "CircleDNA", _called_generic_snps),
     ReadCase("plink", "plink.txt", "PLINK", generic_snps),
     ReadCase("SelfDecode", "selfdecode.txt", "SelfDecode", generic_snps),
     ReadCase("23Mofang", "23mofang.txt", "23Mofang", generic_snps),
+    ReadCase("adntro", "adntro.txt", "ADNTRO", generic_snps, build_detected=True),
+    ReadCase("wegene", "wegene.txt", "WeGene", generic_snps),
     ReadCase("ftdna", "ftdna.csv", "FTDNA", generic_snps),
     ReadCase("ftdna_famfinder", "ftdna_famfinder.csv", "FTDNA", generic_snps),
     ReadCase(

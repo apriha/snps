@@ -1,0 +1,15 @@
+# tellmeGen
+# product: Invented
+#
+# Fields are TAB-separated; each line corresponds to a single position.
+# rsid	chromosome	position	genotype
+1:101	1	101	AA
+1:102	1	102	CC
+1:103	1	103	GG
+1:104	1	104	TT
+.	1	201	AA
+.	2	202	CC
+1:105	1	105	--
+1:106	1	106	GC
+1:107	1	107	TC
+1:108	1	108	AT

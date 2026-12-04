@@ -13,6 +13,7 @@ from snps.exceptions import ParseError, SNPsError, UnsupportedFormatError
 from snps.io.readers import (
     _23andme,
     _23mofang,
+    adntro,
     ancestry,
     circledna,
     dnaland,
@@ -56,6 +57,7 @@ _FORMATS: tuple[ReaderFormat, ...] = (
     mapmygenome.FORMAT,
     tellmegen.FORMAT,
     _23mofang.FORMAT,
+    adntro.FORMAT,
     sano_dtc.FORMAT,
     generic.FORMAT,
     genesforgood.FORMAT,

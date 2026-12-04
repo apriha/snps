@@ -182,6 +182,7 @@ CASES = (
     ),
     ReadCase("codigo46", "codigo46.txt", "Codigo46", generic_snps),
     ReadCase("tellmeGen", "tellmeGen.txt", "tellmeGen", generic_snps),
+    ReadCase("tellmeGen_comments", "tellmeGen_comments.txt", "tellmeGen", generic_snps),
     ReadCase("DNALand", "DNALand.txt", "DNA.Land", generic_snps),
     # only called genotypes
     ReadCase("circledna", "circledna.txt", "CircleDNA", _called_generic_snps),

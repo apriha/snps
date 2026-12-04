@@ -156,7 +156,7 @@ can be inspected via properties of the `SNPs` object:
 >>> len(s.discrepant_merge_positions)
 27
 >>> len(s.discrepant_merge_genotypes)
-156
+154
 ```
 
 ### Remap SNPs

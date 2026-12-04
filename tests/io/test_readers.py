@@ -396,6 +396,16 @@ def test_unknown_source_column_line_variants(columns):
 
 
 @pytest.mark.parametrize(
+    "row",
+    [b"rs1 1 101 AA", b"rs1,1,101,AA", b"rs1\t1\t101\tAA\textra", b"rs1\t1\t101.0\tAA"],
+    ids=["spaces", "commas", "extra_column", "float_position"],
+)
+def test_unknown_source_data_layouts(row):
+    data = b"# invented\n# rsid chromosome position genotype\n" + row + b"\n"
+    assert read(data)["snps"].loc["rs1"].tolist() == ["1", 101, "AA"]
+
+
+@pytest.mark.parametrize(
     "comments",
     [
         b"# invented\n",

@@ -73,8 +73,8 @@ genotype files from the following DNA testing sources:
 For VCF files, `snps` reads the first sample and skips records without a variant
 ID (`ID`). gVCF reference blocks are unsupported.
 
-Additionally, `snps` can read a variety of "generic" CSV and TSV files. A tab-separated
-file from an unknown source is read as generic, with a warning, if its last comment line is
+Additionally, `snps` can read a variety of "generic" CSV and TSV files. A file from an
+unknown source is read as generic, with a warning, if its last comment line is
 `# rsid chromosome position genotype`.
 
 ## Requirements

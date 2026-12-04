@@ -14,7 +14,7 @@ _NO_HEADER = "^rs[0-9]*[, \t]{1}[1]"
 
 _COMMA_LAYOUT = TableLayout(separator=",", comment=None)
 
-_LAYOUTS = (
+LAYOUTS = (
     _COMMA_LAYOUT,
     replace(_COMMA_LAYOUT, separator="\t"),
     replace(
@@ -35,7 +35,7 @@ def _detect(header: Header) -> bool:
 
 def _parse(parse_input: ParseInput) -> ParsedData:
     skip = 1 if re.match(_HEADER, parse_input.header.first_line) else 0
-    layouts = [replace(layout, skiprows=skip) for layout in _LAYOUTS]
+    layouts = [replace(layout, skiprows=skip) for layout in LAYOUTS]
     return ParsedData(read_table(parse_input.source, *layouts))
 
 

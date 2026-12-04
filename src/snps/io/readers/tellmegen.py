@@ -33,6 +33,9 @@ def _parse(parse_input: ParseInput) -> ParsedData:
     layout = _COMMENTS_LAYOUT if _has_comments(parse_input.header) else _LAYOUT
     df = read_table(parse_input.source, layout)
 
+    # skip rows without an ID, as for VCF records; they would share the ID "."
+    df = df[df["rsid"] != "."]
+
     # use the external mapping to turn
     # SNP names into rsids where possible
     df = df.merge(

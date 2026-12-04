@@ -445,9 +445,11 @@ def test_build_37_marker_chromosomes() -> None:
         "rs3850290": ("14", 23245301),
         "rs964481": ("X", 27656823),
         "rs1329546": ("X", 135474420),
+        "rs368505753": ("7", 117149123),
+        "rs796569383": ("Y", 21717472),
     }
 
-    for chromosomes in (["3", "14", "X"], ["1"], ["2"]):
+    for chromosomes in (["3", "7", "14", "X", "Y"], ["1"], ["2"]):
         frame = SyntheticSNPGenerator(build=37, seed=123).generate_snps(
             num_snps=100,
             chromosomes=chromosomes,

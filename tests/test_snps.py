@@ -6,12 +6,40 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from snps import SNPs
 from snps.io import get_empty_snps_dataframe
 from snps.resources import set_default_provider
 from tests import BaseSNPsTestCase
 from tests.support import FakeResources, chip_clusters_df
+
+
+@pytest.mark.parametrize(
+    "rsid, chromosome, position, genotype, expected_build",
+    [
+        pytest.param("rs368505753", "7", 116936359, "AA", 36, id="rs368505753-build36"),
+        pytest.param("rs368505753", "7", 117149123, "AA", 37, id="rs368505753-build37"),
+        pytest.param("rs368505753", "7", 117509069, "AA", 38, id="rs368505753-build38"),
+        pytest.param("rs796569383", "Y", 20176860, "A", 36, id="rs796569383-build36"),
+        pytest.param("rs796569383", "Y", 21717472, "A", 37, id="rs796569383-build37"),
+        pytest.param("rs796569383", "Y", 19555586, "A", 38, id="rs796569383-build38"),
+    ],
+)
+def test_single_build_marker(rsid, chromosome, position, genotype, expected_build):
+    file_bytes = (
+        "rsid,chromosome,position,genotype\n"
+        f"{rsid},{chromosome},{position},{genotype}\n"
+    ).encode("ascii")
+    snps = SNPs(
+        file_bytes,
+        assign_par_snps=False,
+        deduplicate_XY_chrom=False,
+        deduplicate_MT_chrom=False,
+    )
+
+    assert snps.build == expected_build
+    assert snps.build_detected is True
 
 
 class TestSnps(BaseSNPsTestCase):

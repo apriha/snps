@@ -13,8 +13,23 @@ References
 2. Database of Single Nucleotide Polymorphisms (dbSNP). Bethesda (MD): National Center
    for Biotechnology Information, National Library of Medicine. dbSNP accession: rs3094315,
    rs11928389, rs2500347, rs964481, rs2341354, rs3850290, and rs1329546
-   (dbSNP Build ID: 151). Available from: http://www.ncbi.nlm.nih.gov/SNP/
-3. UCSC Genome Browser chromosome size data:
+   (dbSNP Build ID: 151). Available from: https://www.ncbi.nlm.nih.gov/snp/
+3. Phan L et al. The evolution of dbSNP: 25 years of impact in genomic research.
+   Nucleic Acids Res. 2025, 53(D1), D925-D931. https://doi.org/10.1093/nar/gkae977
+   Database of Single Nucleotide Polymorphisms (dbSNP). Bethesda (MD): National Center
+   for Biotechnology Information, National Library of Medicine.
+   dbSNP accession: rs368505753, rs796569383 (dbSNP Build ID: 157). Available from:
+   - rs368505753: https://api.ncbi.nlm.nih.gov/variation/v0/refsnp/368505753
+   - rs796569383: https://api.ncbi.nlm.nih.gov/variation/v0/refsnp/796569383
+   - Build 157 archive: https://ftp.ncbi.nlm.nih.gov/snp/archive/b157/VCF/
+4. Yates AD et al. Ensembl 2026. Nucleic Acids Res. 2026, 54(D1), D1053-D1060.
+   https://doi.org/10.1093/nar/gkaf1239
+   Ensembl release 116 variation records were used to verify GRCh37 and GRCh38 positions.
+   - GRCh37: https://grch37.rest.ensembl.org/documentation/info/variation_id
+   - GRCh38: https://rest.ensembl.org/documentation/info/variation_id
+   All NCBI36 positions were checked by mapping to and from GRCh37.
+   https://rest.ensembl.org/documentation/info/assembly_map
+5. UCSC Genome Browser chromosome size data:
    - NCBI36/hg18: https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.chrom.sizes
    - GRCh37/hg19: https://hgdownload.soe.ucsc.edu/goldenPath/hg19/bigZips/hg19.chrom.sizes
    - GRCh38/hg38: https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes
@@ -44,6 +59,8 @@ BUILD_MARKER_SNPS: Final[Dict[str, Dict[Union[str, int], Union[str, int]]]] = {
     "rs2341354": {"chrom": "1", 36: 908436, 37: 918573, 38: 983193},
     "rs3850290": {"chrom": "14", 36: 22315141, 37: 23245301, 38: 22776092},
     "rs1329546": {"chrom": "X", 36: 135302086, 37: 135474420, 38: 136392261},
+    "rs368505753": {"chrom": "7", 36: 116936359, 37: 117149123, 38: 117509069},
+    "rs796569383": {"chrom": "Y", 36: 20176860, 37: 21717472, 38: 19555586},
 }
 
 # Chromosome sizes indexed by build, then chromosome

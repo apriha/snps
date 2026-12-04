@@ -890,38 +890,26 @@ class SNPs:
         return int(assembly_name[-2:])
 
     def detect_build(self):
-        """Detect build of SNPs.
+        """Detect the genome build from build marker positions.
 
-        Use the coordinates of common SNPs to identify the build / assembly of a genotype file
-        that is being loaded.
-
-        Notes
-        -----
-        * rs3094315 : plus strand in 36, 37, and 38
-        * rs11928389 : plus strand in 36, minus strand in 37 and 38
-        * rs2500347 : plus strand in 36 and 37, minus strand in 38
-        * rs964481 : plus strand in 36, 37, and 38
-        * rs2341354 : plus strand in 36, 37, and 38
-        * rs3850290 : plus strand in 36, 37, and 38
-        * rs1329546 : plus strand in 36, 37, and 38
+        A marker votes for the build whose reference position matches the input
+        position for that rsID.
 
         Returns
         -------
         int
-            detected build of SNPs, else 0
+            The build with the most votes (36, 37, or 38), or 0 if no marker matches.
+            Ties favor the build whose matching marker appears first in the table.
 
         References
         ----------
-        1. Yates et. al. (doi:10.1093/bioinformatics/btu613),
-           `<http://europepmc.org/search/?query=DOI:10.1093/bioinformatics/btu613>`_
-        2. Zerbino et. al. (doi.org/10.1093/nar/gkx1098), https://doi.org/10.1093/nar/gkx1098
+        1. Yates A et al. The Ensembl REST API: Ensembl Data for Any Language.
+           Bioinformatics. 2015, 31(1), 143-145. https://doi.org/10.1093/bioinformatics/btu613
+        2. Zerbino DR et al. Ensembl 2018. Nucleic Acids Res. 2018, 46(D1), D754-D761.
+           https://doi.org/10.1093/nar/gkx1098
         3. Sherry ST, Ward MH, Kholodov M, Baker J, Phan L, Smigielski EM, Sirotkin K.
            dbSNP: the NCBI database of genetic variation. Nucleic Acids Res. 2001
            Jan 1;29(1):308-11.
-        4. Database of Single Nucleotide Polymorphisms (dbSNP). Bethesda (MD): National Center
-           for Biotechnology Information, National Library of Medicine. dbSNP accession: rs3094315,
-           rs11928389, rs2500347, rs964481, rs2341354, rs3850290, and rs1329546
-           (dbSNP Build ID: 151). Available from: http://www.ncbi.nlm.nih.gov/SNP/
         """
         # Tally the build matched by each marker SNP, so that a single marker with an
         # unexpected position doesn't determine the build
@@ -936,7 +924,6 @@ class SNPs:
                 "using the build matched by the most markers"
             )
 
-        # ties go to the build matched by the first marker found
         return votes.most_common(1)[0][0]
 
     def get_count(self, chrom=""):

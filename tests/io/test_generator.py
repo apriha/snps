@@ -330,29 +330,12 @@ class TestSyntheticSNPGenerator(BaseSNPsTestCase):
         self.assertNotEqual(gen37.chrom_sizes["1"], gen38.chrom_sizes["1"])
         self.assertNotEqual(gen36.chrom_sizes["1"], gen38.chrom_sizes["1"])
 
-    def test_build_marker_injection(self) -> None:
-        """Test that build marker SNPs are injected correctly."""
-        # Test Build 37
-        gen37 = SyntheticSNPGenerator(build=37, seed=123)
-        df37 = gen37.generate_snps(num_snps=10000, inject_build_markers=True)
+    def test_build_36_marker_position(self) -> None:
+        generator = SyntheticSNPGenerator(build=36, seed=456)
+        frame = generator.generate_snps(num_snps=100, chromosomes=["1"])
 
-        # Check that at least one marker SNP was injected
-        found_markers = [rsid for rsid in BUILD_MARKER_SNPS if rsid in df37.index]
-        self.assertGreater(len(found_markers), 0)
-
-        # Verify marker positions are correct for Build 37
-        if "rs3094315" in df37.index:
-            self.assertEqual(df37.loc["rs3094315"]["pos"], 752566)
-            self.assertEqual(df37.loc["rs3094315"]["chrom"], "1")
-
-        # Test Build 36
-        gen36 = SyntheticSNPGenerator(build=36, seed=456)
-        df36 = gen36.generate_snps(num_snps=10000, inject_build_markers=True)
-
-        # Verify marker position is different for Build 36
-        if "rs3094315" in df36.index:
-            self.assertEqual(df36.loc["rs3094315"]["pos"], 742429)
-            self.assertEqual(df36.loc["rs3094315"]["chrom"], "1")
+        assert frame.at["rs3094315", "chrom"] == "1"
+        assert frame.at["rs3094315", "pos"] == 742429
 
     def test_build_detection_with_markers(self) -> None:
         """Test that SNPs with injected markers can be correctly build-detected."""
@@ -373,33 +356,6 @@ class TestSyntheticSNPGenerator(BaseSNPsTestCase):
         df = gen.generate_snps(num_snps=1000, inject_build_markers=False)
 
         # Verify no marker SNPs are present
-        found_markers = [rsid for rsid in BUILD_MARKER_SNPS if rsid in df.index]
-        self.assertEqual(len(found_markers), 0)
-
-    def test_inject_build_markers_no_matching_chromosomes(self) -> None:
-        """Test _inject_build_markers when chromosomes have no marker SNPs.
-
-        Marker SNPs are on chromosomes 1, 2, and 20. Using chromosomes
-        without markers should skip marker injection (empty marker_rows branch).
-        """
-        gen = SyntheticSNPGenerator(build=37, seed=123)
-
-        # Generate SNPs only on chromosomes that don't have marker SNPs
-        # Marker SNPs are on chroms: 1, 2, 20
-        df = gen.generate_snps(
-            num_snps=500, chromosomes=["MT", "X", "Y"], inject_build_markers=True
-        )
-
-        # Verify DataFrame was created with correct structure
-        self.assertIsInstance(df, pd.DataFrame)
-        self.assertGreater(len(df), 0)
-        self.assertEqual(df.index.name, "rsid")
-
-        # Verify only the specified chromosomes are present
-        unique_chroms = set(df["chrom"].unique())
-        self.assertTrue(unique_chroms.issubset({"MT", "X", "Y"}))
-
-        # Verify no marker SNPs were injected (since they're on other chromosomes)
         found_markers = [rsid for rsid in BUILD_MARKER_SNPS if rsid in df.index]
         self.assertEqual(len(found_markers), 0)
 
@@ -478,3 +434,37 @@ class TestSyntheticSNPGenerator(BaseSNPsTestCase):
         # Check for duplicate positions within each chromosome
         duplicates = df.duplicated(subset=["chrom", "pos"], keep=False)
         self.assertEqual(duplicates.sum(), 0, "Found duplicate positions")
+
+
+def test_build_37_marker_chromosomes() -> None:
+    markers = {
+        "rs3094315": ("1", 752566),
+        "rs2500347": ("1", 144938320),
+        "rs2341354": ("1", 918573),
+        "rs11928389": ("3", 50927009),
+        "rs3850290": ("14", 23245301),
+        "rs964481": ("X", 27656823),
+        "rs1329546": ("X", 135474420),
+    }
+
+    for chromosomes in (["3", "14", "X"], ["1"], ["2"]):
+        frame = SyntheticSNPGenerator(build=37, seed=123).generate_snps(
+            num_snps=100,
+            chromosomes=chromosomes,
+            inject_build_markers=True,
+        )
+        expected = {
+            rsid: placement
+            for rsid, placement in markers.items()
+            if placement[0] in chromosomes
+        }
+        marker_rows = frame.loc[frame.index.isin(markers), ["chrom", "pos"]]
+        assert not frame.empty, chromosomes
+        assert frame.index.name == "rsid"
+        assert set(frame["chrom"]).issubset(chromosomes), chromosomes
+        assert marker_rows.index.is_unique, chromosomes
+        assert set(marker_rows.index) == set(expected), chromosomes
+
+        for rsid, (chromosome, position) in expected.items():
+            assert marker_rows.at[rsid, "chrom"] == chromosome, rsid
+            assert marker_rows.at[rsid, "pos"] == position, rsid

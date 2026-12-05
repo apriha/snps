@@ -12,7 +12,7 @@ on:
     - cron: '37 4 * * 0'
   push:
     branches:
-      - '**'
+      - main
   pull_request:
     branches:
       - '**'
@@ -152,7 +152,7 @@ jobs:
   # offline suite) over time without running them all every week, this job picks one
   # combination per ISO week; over a full rotation all combinations are covered.
   live-matrix:
-    needs: [test]
+    needs: [lint-format, build-docs]
     if: ${{ github.repository == 'apriha/snps' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main')) }}
     runs-on: ubuntu-latest
     outputs:

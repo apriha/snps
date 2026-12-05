@@ -101,3 +101,9 @@ def test_accepted_position(layout, text):
 def test_rejected_position(layout, text):
     with pytest.raises(ParseError, match=re.escape(MESSAGE)):
         read(layout, text)
+
+
+def test_headerless_tsv_accepts_maximum_first_position():
+    position = np.iinfo(np.uint32).max
+    data = read_file(f"rs1\t2\t{position}\tAA\n".encode())
+    assert data.frame.loc["rs1", "pos"] == position

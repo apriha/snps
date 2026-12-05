@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from snps.io.readers import formats, read_file
 from snps.io.readers._registry import detect
 from snps.io.readers._source import InputSource
 from tests.support import FakeResources
+from tests.support.cases import INPUT, generic_snps
 from tests.support.inputs import (
     INPUT_IDS,
     INPUTS,
@@ -13,6 +15,17 @@ from tests.support.inputs import (
     given_as,
     package,
 )
+
+
+def _headerless_rows():
+    expected = generic_snps()
+    # Exercise detection with the first RSID on a chromosome other than 1.
+    expected.loc["rs1", "chrom"] = "2"
+    return [
+        *expected.itertuples(name=None),
+        # The final rs3 checks duplicate retention in file order.
+        *expected.loc[["rs3"]].itertuples(name=None),
+    ]
 
 
 # Expected rows come from the literal coordinates and calls below. In the VCFs,
@@ -104,6 +117,14 @@ from tests.support.inputs import (
             [("rs991234509", "6", 600319, "GG")],
             id="generated-snps-csv-with-utf8-bom",
         ),
+        pytest.param(
+            (INPUT / "generic_headerless.tsv").read_bytes(),
+            "generic",
+            "generic",
+            0,
+            _headerless_rows(),
+            id="generic-headerless-tsv",
+        ),
     ],
 )
 @pytest.mark.parametrize("kind, packaging", INPUTS, ids=INPUT_IDS)
@@ -126,8 +147,8 @@ def test_reader_signatures(
     assert data.build_detected is bool(build)
     assert data.frame.index.name == "rsid"
     assert str(data.frame["pos"].dtype) == "uint32"
-    actual_rows = data.frame[["chrom", "pos", "genotype"]].itertuples(name=None)
-    assert list(actual_rows) == expected_rows
+    rows = data.frame[["chrom", "pos", "genotype"]].itertuples(name=None)
+    np.testing.assert_equal(list(rows), expected_rows)
 
 
 @pytest.mark.parametrize(
@@ -162,6 +183,11 @@ def test_reader_signatures(
             "generic",
             id="lineage-tab-column-comment",
         ),
+        # Use i1 to exercise detection of i-prefixed marker IDs.
+        pytest.param(b"i1\tY\t101\tI\r\n", "generic", id="headerless-crlf"),
+        pytest.param(b"rs2\t2\t102\tCC", "generic", id="headerless-eof"),
+        pytest.param(b"rs5\tX\t105\t--\n", "generic", id="headerless-x-no-call"),
+        pytest.param(b"rs5\tMT\t105\t--\n", "generic", id="headerless-mt-no-call"),
         pytest.param(
             b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
             None,

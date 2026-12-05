@@ -125,7 +125,7 @@ Load a raw data file exported from a DNA testing source (e.g.,
 >>> s.source
 '23andMe'
 >>> s.count
-991767
+991769
 >>> s.build
 37
 >>> s.assembly
@@ -139,7 +139,7 @@ The SNPs are available as a `pandas.DataFrame`:
 >>> df.columns.tolist()
 ['chrom', 'pos', 'genotype']
 >>> len(df)
-991767
+991769
 ```
 
 ### Merge Raw Data Files
@@ -149,7 +149,7 @@ Combine SNPs from multiple files (e.g., combine data from different testing comp
 ```python
 >>> results = s.merge([SNPs(paths[1])])
 >>> s.count
-1006949
+1006951
 ```
 
 SNPs are compared during the merge. Position and genotype discrepancies are identified and
@@ -159,7 +159,7 @@ can be inspected via properties of the `SNPs` object:
 >>> len(s.discrepant_merge_positions)
 27
 >>> len(s.discrepant_merge_genotypes)
-154
+155
 ```
 
 ### Remap SNPs

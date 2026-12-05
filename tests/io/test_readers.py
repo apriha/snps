@@ -149,6 +149,7 @@ def test_detect_first_match_wins():
             b"rs1\t1\t101\tAA\n",
             "generic",
         ),
+        (b"rs1\t2\t101\tAA\n", "generic"),
         (b"[Header]\nSANO CODIGO46\n[Data]\nSNP Name\tChr\tPosition\n", "Sano"),
         (b"[Header]\nCODIGO46\n[Data]\nSNP Name\tChr\tPosition\n", "Codigo46"),
         (b"[Header]\nother\n[Data]\nSNP Name\tChr\tPosition\n", "GSA"),

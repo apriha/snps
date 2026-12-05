@@ -160,9 +160,23 @@ def test_empty_file(tmp_path):
         read_file(path)
 
 
-def test_unrecognized_text():
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(b"test", id="text"),
+        pytest.param(b"rs1\t2\t101\n", id="missing-field"),
+        pytest.param(b"rs1\t2\t101\tAA\textra\n", id="extra-field"),
+        pytest.param("rs１２\t2\t101\tAA\n".encode(), id="non-ascii-marker"),
+        pytest.param(b"rs1\t23\t101\tAA\n", id="chromosome"),
+        pytest.param(b"rs1\t2\t1.5\tAA\n", id="position-syntax"),
+        pytest.param(b"rs1\t2\t0\tAA\n", id="zero-position"),
+        pytest.param(b"rs1\t2\t4294967296\tAA\n", id="position-overflow"),
+        pytest.param(b"rs1\t2\t101\tAX\n", id="genotype"),
+    ],
+)
+def test_unrecognized_text(content):
     with pytest.raises(UnsupportedFormatError):
-        read_file(b"invented notes\nnothing here\n")
+        read_file(content)
 
 
 def test_undecodable_bytes():
@@ -267,7 +281,11 @@ def test_read_file_result(tmp_path, as_bytes):
 
 @pytest.mark.parametrize(
     "fixture",
-    ["tests/input/mapmygenome_new_format.txt", "tests/input/testvcf_phased.vcf"],
+    [
+        "tests/input/generic_headerless.tsv",
+        "tests/input/mapmygenome_new_format.txt",
+        "tests/input/testvcf_phased.vcf",
+    ],
 )
 def test_read_file_matches_reader(fixture):
     resources = FakeResources()

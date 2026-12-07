@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bz2
 import errno
 import io
 import os
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
 
 _GZIP_MAGIC = b"\x1f\x8b"
+_BZIP2_MAGIC = b"BZh"
 # signatures of a zip local file header and of an end of central directory record
 _ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
 _GENES_FOR_GOOD = "GFG_filtered_unphased_genotypes_23andMe.txt"
@@ -66,7 +68,7 @@ def _reads_text(file: object) -> bool:
 
 
 class InputSource:
-    """The data of one raw data file, which may be gzip or zip compressed.
+    """The data of one raw data file, which may be gzip, bzip2, or zip compressed.
 
     Parameters
     ----------
@@ -77,7 +79,7 @@ class InputSource:
     ----------
     name : str
         description of the input for messages
-    compression : {"gzip", "zip"} or None
+    compression : {"gzip", "bzip2", "zip"} or None
         compression of the data, found from its leading bytes
 
     Raises
@@ -97,7 +99,7 @@ class InputSource:
         if the compressed data is corrupt or truncated
     """
 
-    compression: Literal["gzip", "zip"] | None
+    compression: Literal["gzip", "bzip2", "zip"] | None
 
     def __init__(self, file: str | os.PathLike[str] | bytes | BinaryIO) -> None:
         self._member: zipfile.ZipInfo | None = None
@@ -163,7 +165,9 @@ class InputSource:
         with ExitStack() as resources:
             raw = resources.enter_context(self._open_raw())
             read: Callable[[int], bytes]
-            if self._member is None:
+            if self.compression == "bzip2":
+                read = _Bzip2Streams(raw).read
+            elif self._member is None:
                 read = _GzipMembers(raw).read
             else:
                 with _on_corrupt_zip(self._corrupt):
@@ -172,12 +176,14 @@ class InputSource:
             plain = _PlainData(read, resources.pop_all(), self._corrupt)
         return io.BufferedReader(plain, _CHUNK_SIZE)
 
-    def _detect(self) -> Literal["gzip", "zip"] | None:
+    def _detect(self) -> Literal["gzip", "bzip2", "zip"] | None:
         """Find the compression of the data, and the zip entry to read."""
         with self._open_raw() as raw:
             lead = raw.read(len(_ZIP_MAGIC[0]))
             if lead.startswith(_GZIP_MAGIC):
                 return "gzip"
+            if lead.startswith(_BZIP2_MAGIC):
+                return "bzip2"
             if lead not in _ZIP_MAGIC:
                 return None
             raw.seek(0)
@@ -453,3 +459,37 @@ class _GzipMembers:
         self._decompressor = zlib.decompressobj(wbits=31)
         self._in_member = True
         return True
+
+
+class _Bzip2Streams:
+    """Reader of concatenated bzip2 streams."""
+
+    def __init__(self, stream: IO[bytes]) -> None:
+        self._stream = stream
+        self._decompressor = bz2.BZ2Decompressor()
+
+    def read(self, size: int) -> bytes:
+        """Return up to ``size`` decompressed bytes, or no bytes at the end.
+
+        Raises
+        ------
+        OSError
+            if any data is not a valid bzip2 stream
+        EOFError
+            if the data ends inside a stream
+        """
+        while size > 0:
+            chunk = b""
+            if self._decompressor.eof:
+                chunk = self._decompressor.unused_data or self._stream.read(_CHUNK_SIZE)
+                if not chunk:
+                    break
+                self._decompressor = bz2.BZ2Decompressor()
+            elif self._decompressor.needs_input:
+                chunk = self._stream.read(_CHUNK_SIZE)
+                if not chunk:
+                    raise EOFError("bzip2 data ended inside a stream")
+            data = self._decompressor.decompress(chunk, size)
+            if data:
+                return data
+        return b""

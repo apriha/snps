@@ -20,8 +20,8 @@ def _parse(parse_input: ParseInput) -> ParsedData:
 
     Notes
     -----
-    This function attempts to read and parse a whole exome file, optionally compressed
-    with gzip or zip. Some assumptions are made throughout this process:
+    This function attempts to read and parse a whole exome file. Some assumptions are
+    made throughout this process:
 
         * SNPs that are not annotated with an RSID are skipped
         * Insertions and deletions are skipped

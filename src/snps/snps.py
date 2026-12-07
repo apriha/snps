@@ -42,9 +42,9 @@ class SNPs:
         ----------
         file : str, os.PathLike, bytes or binary file object
             path to file to load, bytes to load, or a binary file object to read
-            from its current position; any of them may be gzip or zip compressed.
-            A file object is never closed: a seekable one is returned to its
-            position, and a non-seekable one is read to its end
+            from its current position; any of them may be gzip, bzip2, or zip
+            compressed. A file object is never closed: a seekable one is returned
+            to its position, and a non-seekable one is read to its end
         only_detect_source : bool
             only detect the source of the data
         assign_par_snps : bool

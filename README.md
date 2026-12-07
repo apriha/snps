@@ -24,7 +24,7 @@ genotype data*
   object
 - Read and write VCF files (e.g., convert [23andMe](https://www.23andme.com) to VCF)
 - Merge raw data files from different DNA tests, identifying discrepant SNPs in the process
-- Read data in a variety of formats (e.g., files, bytes, compressed with `gzip` or `zip`)
+- Read data in a variety of formats (e.g., files, bytes, compressed with `gzip`, `bzip2`, or `zip`)
 - Handle several variations of file types, historically validated using
   data from [openSNP](https://opensnp.org)
 - Generate synthetic genotype data for testing and examples

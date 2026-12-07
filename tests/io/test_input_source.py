@@ -1,3 +1,4 @@
+import bz2
 import gzip
 import io
 import lzma
@@ -22,7 +23,7 @@ FIXTURE = INPUT / "23andme.txt"
 CASE = next(case for case in CASES if case.id == "23andme")
 GFG = "GFG_filtered_unphased_genotypes_23andMe.txt"
 UNRECOGNIZED = b"invented notes\nnothing here\n"
-PACKAGINGS = ("plain", "gzip", "zip")
+PACKAGINGS = ("plain", "gzip", "bzip2", "zip")
 
 
 @pytest.fixture
@@ -36,9 +37,11 @@ def expected():
 
 
 def packed(data, packaging):
-    """Return data packaged plain, gzip or zip, as bytes."""
+    """Return data packaged plain, gzip, bzip2, or zip, as bytes."""
     if packaging == "gzip":
         return gzip.compress(data)
+    if packaging == "bzip2":
+        return bz2.compress(data, compresslevel=1)
     if packaging == "zip":
         return zip_bytes({"a.txt": data})
     return data
@@ -142,6 +145,12 @@ CORRUPT = {
         lambda data: gzip.compress(data) + b"\x1f\x8binvented junk",
         zlib.error,
     ),
+    "truncated-bzip2": ("bzip2", lambda data: bz2.compress(data)[:20], EOFError),
+    "bzip2-then-bad-stream": (
+        "bzip2",
+        lambda data: bz2.compress(data) + b"BZh9invented junk",
+        OSError,
+    ),
     "zip-signature-only": (
         "zip",
         lambda data: b"PK\x03\x04invented junk",
@@ -182,7 +191,8 @@ def assert_corrupt_data_error(exc, name, compression, cause):
 
 @pytest.mark.parametrize("name", ["x.txt", "x.txt.gz", "x.zip"])
 @pytest.mark.parametrize(
-    ("packaging", "compression"), [("plain", None), ("gzip", "gzip"), ("zip", "zip")]
+    ("packaging", "compression"),
+    [("plain", None), ("gzip", "gzip"), ("bzip2", "bzip2"), ("zip", "zip")],
 )
 def test_compression_from_leading_bytes(tmp_path, data, name, packaging, compression):
     path = tmp_path / name
@@ -480,6 +490,12 @@ def test_gzip_padding_split_across_reads(monkeypatch, data, expected, padding):
 )
 def test_gzip_trailing_padding(data, expected, trailer):
     assert_same_data(read_file(gzip.compress(data) + trailer), expected)
+
+
+def test_bzip2_streams_are_joined(data, expected):
+    middle = data.index(b"rs5")
+    content = bz2.compress(data[:middle]) + bz2.compress(data[middle:])
+    assert_same_data(read_file(content), expected)
 
 
 def count_opens(monkeypatch):

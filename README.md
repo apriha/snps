@@ -60,6 +60,7 @@ genotype files from the following DNA testing sources:
 - [Ancestry](https://www.ancestry.com)
 - [CircleDNA](https://circledna.com/)
 - [Código 46](https://codigo46.com.mx)
+- [Diagnomics](https://www.diagnomics.com)
 - [DNA.Land](https://dna.land)
 - [Family Tree DNA](https://www.familytreedna.com)
 - [Genes for Good](https://genesforgood.sph.umich.edu)

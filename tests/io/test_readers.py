@@ -37,6 +37,7 @@ FORMAT_NAMES = [
     "23Mofang",
     "ADNTRO",
     "WeGene",
+    "Diagnomics",
     "sano_dtc",
     "generic",
     "GenesForGood",

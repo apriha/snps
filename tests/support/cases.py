@@ -191,6 +191,7 @@ CASES = (
     ReadCase("23Mofang", "23mofang.txt", "23Mofang", generic_snps),
     ReadCase("adntro", "adntro.txt", "ADNTRO", generic_snps, build_detected=True),
     ReadCase("wegene", "wegene.txt", "WeGene", generic_snps),
+    ReadCase("diagnomics", "diagnomics.txt", "Diagnomics", generic_snps),
     ReadCase("ftdna", "ftdna.csv", "FTDNA", generic_snps),
     ReadCase("ftdna_famfinder", "ftdna_famfinder.csv", "FTDNA", generic_snps),
     ReadCase(

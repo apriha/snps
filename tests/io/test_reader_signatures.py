@@ -162,6 +162,16 @@ def _headerless_rows():
             [("rs1", "1", 101, "AA"), ("rs2", "1", 102, "CC"), ("rs3", "1", 103, "GG")],
             id="23andme-alleles-with-extra-tabs",
         ),
+        pytest.param(
+            b"\r\n\r\n# rsid\tchromosome\tposition\tgenotype\r\n"
+            b"rs1\t1\t101\tAA\r\n"
+            b"rs2\t1\t102\tCC\r\n",
+            "generic_comments",
+            "generic",
+            0,
+            [("rs1", "1", 101, "AA"), ("rs2", "1", 102, "CC")],
+            id="generic-column-comment-after-blank-lines",
+        ),
     ],
 )
 @pytest.mark.parametrize("kind, packaging", INPUTS, ids=INPUT_IDS)
@@ -225,6 +235,11 @@ def test_reader_signatures(
         pytest.param(b"rs2\t2\t102\tCC", "generic", id="headerless-eof"),
         pytest.param(b"rs5\tX\t105\t--\n", "generic", id="headerless-x-no-call"),
         pytest.param(b"rs5\tMT\t105\t--\n", "generic", id="headerless-mt-no-call"),
+        pytest.param(
+            b"# x\nrsid chromosome position genotype\n",
+            None,
+            id="space-separated-column-row",
+        ),
         pytest.param(
             b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
             None,

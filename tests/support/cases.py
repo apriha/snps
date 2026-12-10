@@ -129,7 +129,9 @@ def _with_comment(fixture: str, comment: bytes) -> bytes:
 
 def _with_line_ending(fixture: str, ending: bytes) -> bytes:
     """Return a fixture with each line ending replaced by ``ending``."""
-    return (INPUT / fixture).read_bytes().replace(b"\n", ending)
+    # a Windows checkout may give the fixture CRLF line endings
+    data = (INPUT / fixture).read_bytes().replace(b"\r\n", b"\n")
+    return data.replace(b"\n", ending)
 
 
 def _ancestry_extra_tab() -> bytes:
@@ -221,6 +223,18 @@ CASES = (
     ReadCase("generic_csv", "generic.csv", "generic", generic_snps),
     ReadCase("generic_tsv", "generic.tsv", "generic", generic_snps),
     ReadCase("generic_comments", "generic_comments.txt", "generic", generic_snps),
+    ReadCase(
+        "generic_comments_header_row",
+        "generic_comments_header_row.txt",
+        "generic",
+        generic_snps,
+    ),
+    ReadCase(
+        "generic_comments_header_row_crlf",
+        partial(_with_line_ending, "generic_comments_header_row.txt", b"\r\n"),
+        "generic",
+        generic_snps,
+    ),
     ReadCase(
         "generic_extra_column", "generic_extra_column.tsv", "generic", generic_snps
     ),

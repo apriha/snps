@@ -22,11 +22,15 @@ class Header:
     first_line : str
         first line of the file
     comments : str
-        leading comment lines (or ``[Header]`` section) of the file
+        leading comment lines, after any blank lines, or the ``[Header]`` section
+    line_after_comments : str
+        first line after any leading blank lines and comments; empty if there is
+        none
     """
 
     first_line: str
     comments: str
+    line_after_comments: str = ""
 
 
 @dataclass(frozen=True, slots=True)

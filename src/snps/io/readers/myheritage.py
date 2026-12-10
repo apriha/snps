@@ -7,7 +7,7 @@ import io
 import pandas as pd
 
 from snps.constants import NORMALIZED_DTYPES
-from snps.io.readers._common import extract_comments
+from snps.io.readers._common import read_data
 from snps.io.readers._registry import Header, ParsedData, ParseInput, ReaderFormat
 
 
@@ -31,7 +31,7 @@ def _parse(parse_input: ParseInput) -> ParsedData:
         parsed SNPs
     """
     with parse_input.source.open() as file:
-        _, _, data = extract_comments(file, include_data=True)
+        data = read_data(file)
 
     file_string_in = io.StringIO(data)
     file_string_out = io.StringIO()

@@ -9,7 +9,7 @@ import pandas as pd
 
 from snps.constants import NORMALIZED_DTYPES
 from snps.exceptions import ParseError
-from snps.io.readers._common import extract_comments
+from snps.io.readers._common import read_data
 from snps.io.readers._registry import Header, ParsedData, ParseInput, ReaderFormat
 
 
@@ -49,13 +49,15 @@ def _parse(parse_input: ParseInput) -> ParsedData:
 
     # read the comments so we get to the actual data
     with parse_input.source.open() as file:
-        _, _, data = extract_comments(file, include_data=True)
+        data = read_data(file)
 
     # turn the data into a pandas dataframe for manipulation
     df = pd.read_csv(
         io.StringIO(data),
         sep="\t",
         engine="c",
+        # the [Data] line
+        skiprows=1,
         dtype={
             "Position": NORMALIZED_DTYPES["pos"],
             "Chr": NORMALIZED_DTYPES["chrom"],

@@ -236,6 +236,35 @@ def test_header_keeps_line_endings(tmp_path):
     assert header.comments.endswith("# rsid\tchromosome\tposition\tgenotype\r\n")
 
 
+@pytest.mark.parametrize(
+    ("data", "comments", "line_after_comments"),
+    [
+        (b"# a\r\nrs1\r\n", "# a\r\n", "rs1\r\n"),
+        (b"\r\n\n# a\nrs1\n", "# a\n", "rs1\n"),
+        (b"[Header]\na\n[Data]\nrs1\n", "[Header]\na\n", "[Data]\n"),
+        (b"# a\n", "# a\n", ""),
+        (b"rs1\nrs2\n", "", "rs1\n"),
+        (b"\n[Header]\na\n[Data]\nrs1\n", "", "[Header]\n"),
+    ],
+    ids=[
+        "after-comments",
+        "after-leading-blank-lines",
+        "after-header-section",
+        "end",
+        "no-comments",
+        "no-header-section-after-blank-lines",
+    ],
+)
+def test_header_line_after_comments(monkeypatch, data, comments, line_after_comments):
+    opens = count_opens(monkeypatch)
+    with InputSource(data) as source:
+        header = source.header()
+    assert header.first_line == data.splitlines(keepends=True)[0].decode()
+    assert header.comments == comments
+    assert header.line_after_comments == line_after_comments
+    assert len(opens) == 1
+
+
 def test_header_without_data_section_stops_at_end():
     with InputSource(b"[Header]\nContent\t\tinvented\n") as source:
         header = source.header()

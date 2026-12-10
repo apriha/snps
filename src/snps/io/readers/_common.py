@@ -8,53 +8,45 @@ import numpy as np
 import pandas as pd
 
 from snps.build_constants import CHROM_SIZES
+from snps.io.readers._registry import Header
 
 _MAX_POSITION = np.iinfo(np.uint32).max
 
 
-def extract_comments(f: IO[bytes], include_data: bool = False) -> tuple[str, str, str]:
-    """Read the first line, the leading comments and optionally the data of a file.
+def read_header(f: IO[bytes]) -> Header:
+    """Read any leading comments and the line after them, decoded as UTF-8.
+
+    The comments are a ``[Header]`` section that starts on the first line, or a
+    block of ``#`` lines that blank lines may precede.
 
     Parameters
     ----------
     f : file object
-        binary file to read, decoded as UTF-8
-    include_data : bool
-        also read the rest of the file
+        binary file to read
 
     Returns
     -------
-    tuple of str
-        first line, comments, and data (empty unless ``include_data``)
+    Header
+        start of the file, with its line endings kept
     """
-    line = read_line(f)
-
-    first_line = line
+    first_line = line = read_line(f)
     comments = ""
-    data = ""
-
-    if first_line.startswith("#"):
-        while line.startswith("#"):
-            comments += line
-            line = read_line(f)
-        if include_data:
-            while line:
-                data += line
-                line = read_line(f)
-
-    elif first_line.startswith("[Header]"):
+    if first_line.startswith("[Header]"):
         while line and not line.startswith("[Data]"):
             comments += line
             line = read_line(f)
-        # Ignore the [Data] row
-        line = read_line(f)
-        if include_data:
-            while line:
-                data += line
-                line = read_line(f)
-    if not data and include_data:
-        data = f.read().decode()
-    return first_line, comments, data
+    else:
+        while line in ("\n", "\r\n"):
+            line = read_line(f)
+        while line.startswith("#"):
+            comments += line
+            line = read_line(f)
+    return Header(first_line, comments, line)
+
+
+def read_data(f: IO[bytes]) -> str:
+    """Read the text of a binary file after its comments, decoded as UTF-8."""
+    return read_header(f).line_after_comments + f.read().decode()
 
 
 def detect_build_from_comments(comments: str) -> int | None:

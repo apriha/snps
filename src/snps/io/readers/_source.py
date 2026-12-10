@@ -14,7 +14,7 @@ from contextlib import ExitStack, contextmanager
 from typing import IO, TYPE_CHECKING, BinaryIO, Literal, Self, cast
 
 from snps.exceptions import ParseError, UnsupportedFormatError
-from snps.io.readers._common import extract_comments
+from snps.io.readers._common import read_header
 from snps.io.readers._registry import Header
 
 if TYPE_CHECKING:
@@ -129,23 +129,22 @@ class InputSource:
         return any(exc is error for error in self._errors)
 
     def header(self) -> Header:
-        """Read the first line and leading comments of the data.
+        """Read any leading comments and the line after them.
 
         Returns
         -------
         Header
-            start of the data, decoded as UTF-8 with its line endings kept
+            start of the file, decoded as UTF-8 with its line endings kept
 
         Raises
         ------
         UnicodeDecodeError
-            if the start of the data is not UTF-8 text
+            if the start of the file is not UTF-8 text
         ParseError
             if the compressed data is corrupt or truncated
         """
         with self.open() as stream:
-            first_line, comments, _ = extract_comments(stream)
-        return Header(first_line, comments)
+            return read_header(stream)
 
     def open(self) -> IO[bytes]:
         """Open a new stream of the plain data, at its start, for the caller to close.

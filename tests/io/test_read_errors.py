@@ -191,6 +191,21 @@ def test_unsupported_23andme_layout():
         read_file(content + b"rs1\t1\t101\tAA\n")
 
 
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param("rs3\t1\t103\tGG\tG", id="no-empty-field"),
+        pytest.param("\trs3\t1\t103\tGG", id="empty-before-marker-id"),
+        pytest.param("rs3\t\t1\t103\t", id="two-empty-fields"),
+    ],
+)
+def test_23andme_extra_field_that_is_not_an_extra_tab_raises(row, ending):
+    content = HEADER_23ANDME + "rs1\t1\t101\tAA\nrs2\t\t1\t102\tCC\n" + row + "\n"
+    with pytest.raises(ParseError, match="Expected 4 fields in line 5, saw 5"):
+        read_file(content.replace("\n", ending).encode())
+
+
 @pytest.mark.parametrize("fault", PARSE_FAULTS)
 def test_parse_error(tmp_path, fault):
     content, format_name = PARSE_FAULTS[fault]

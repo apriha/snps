@@ -127,6 +127,11 @@ def _with_comment(fixture: str, comment: bytes) -> bytes:
     return b"".join([*lines[:2], comment, *lines[2:]])
 
 
+def _with_line_ending(fixture: str, ending: bytes) -> bytes:
+    """Return a fixture with each line ending replaced by ``ending``."""
+    return (INPUT / fixture).read_bytes().replace(b"\n", ending)
+
+
 def _ancestry_extra_tab() -> bytes:
     """AncestryDNA rows, the first of which has an extra tab separator."""
     s = "#AncestryDNA\r\n"
@@ -152,6 +157,19 @@ CASES = (
     ReadCase("23andme", "23andme.txt", "23andMe", generic_snps),
     # some files have split allele columns
     ReadCase("23andme_allele", "23andme_allele.txt", "23andMe", generic_snps),
+    ReadCase("23andme_extra_tab", "23andme_extra_tab.txt", "23andMe", generic_snps),
+    ReadCase(
+        "23andme_extra_tab_crlf",
+        partial(_with_line_ending, "23andme_extra_tab.txt", b"\r\n"),
+        "23andMe",
+        generic_snps,
+    ),
+    ReadCase(
+        "23andme_extra_tab_crcrlf",
+        partial(_with_line_ending, "23andme_extra_tab.txt", b"\r\r\n"),
+        "23andMe",
+        generic_snps,
+    ),
     # windows line endings
     ReadCase("23andme_win", "23andme_win.txt", "23andMe", generic_snps),
     ReadCase(

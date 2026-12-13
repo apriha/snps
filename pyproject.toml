@@ -9,7 +9,7 @@ description = "tools for reading, writing, generating, merging, and remapping SN
 readme = "README.md"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"
-license-files = ["LICENSE.txt"]
+license-files = ["LICENSE.txt", "LICENSES-3RD-PARTY.txt"]
 authors = [{ name = "Andrew Riha", email = "apriha@gmail.com" }]
 keywords = ["snps", "dna", "chromosomes", "bioinformatics", "vcf"]
 classifiers = [

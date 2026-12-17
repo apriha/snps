@@ -124,7 +124,7 @@ def reference_bases(
 
     Positions outside the reference have base N.
     """
-    offsets = positions.to_numpy(dtype=np.int64) - sequence.start
+    offsets = positions.to_numpy(dtype=np.int64) - 1
     bases = sequence.sequence
     inside = (offsets >= 0) & (offsets < len(bases))
     return [

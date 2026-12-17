@@ -1,3 +1,4 @@
+import dataclasses
 import errno
 import io
 import logging
@@ -8,12 +9,14 @@ import pandas as pd
 import pytest
 
 from snps import SNPs
-from snps.exceptions import ParseError, SNPsError, UnsupportedFormatError
+from snps.exceptions import ParseError, ResourceError, SNPsError, UnsupportedFormatError
 from snps.io import Reader
 from snps.io.readers import read_file
 from snps.io.readers._registry import ReaderFormat
-from tests.support import FakeResources
+from snps.resources import _provider
+from tests.support import FakeResources, default_provider_as
 from tests.support.inputs import TEXT_READERS, given_as, text_reader, vcf_bytes
+from tests.support.network import serve_downloads
 
 VCF_COLUMNS = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
 
@@ -85,6 +88,13 @@ class RaisingResources(FakeResources):
 
     def get_gsa_chrpos(self):
         raise self._exc
+
+
+class FalsyRaisingResources(RaisingResources):
+    """``RaisingResources`` that is false in a boolean context."""
+
+    def __bool__(self):
+        return False
 
 
 class ProviderFailure(Exception):
@@ -260,18 +270,58 @@ def test_exception_hierarchy(cls):
 
 
 @pytest.mark.parametrize(
-    "exc",
-    [
-        ProviderFailure("invented"),
-        ValueError("invented"),
-        KeyError("invented"),
-        pd.errors.ParserError("invented"),
-    ],
+    "exc", [ResourceError("invented"), ProviderFailure("invented")]
 )
 def test_provider_error_passes_through(exc):
     with pytest.raises(type(exc)) as info:
         read_file(GSA_NEEDING_PROVIDER.encode(), resources=RaisingResources(exc))
     assert info.value is exc
+
+
+def test_provider_value_error_becomes_parse_error():
+    exc = ValueError("invented")
+    with pytest.raises(ParseError) as info:
+        read_file(GSA_NEEDING_PROVIDER.encode(), resources=RaisingResources(exc))
+    assert info.value.__cause__ is exc
+
+
+def test_table_load_error_is_a_resource_error(monkeypatch):
+    exc = pd.errors.ParserError("invented")
+
+    def load(path):
+        raise exc
+
+    table = dataclasses.replace(_provider.GSA_CHRPOS_MAP, load=load)
+    monkeypatch.setattr(_provider, "GSA_CHRPOS_MAP", table)
+    with pytest.raises(ResourceError, match=table.name) as info:
+        read_file(GSA_NEEDING_PROVIDER.encode(), resources=FakeResources())
+    assert info.value.__cause__ is exc
+
+
+@pytest.mark.parametrize(
+    "read",
+    [read_file, lambda file: Reader(file).read(), SNPs],
+    ids=["read_file", "Reader", "SNPs"],
+)
+def test_default_provider_serves_reads_without_provider(read):
+    exc = ResourceError("invented")
+    with default_provider_as(RaisingResources(exc)):
+        with pytest.raises(ResourceError) as info:
+            read(GSA_NEEDING_PROVIDER.encode())
+    assert info.value is exc
+
+
+def test_snps_resources_dir_caches_downloads_there(tmp_path, monkeypatch):
+    downloads = serve_downloads(monkeypatch, OSError("Synthetic transport failure"))
+
+    with pytest.raises(ResourceError):
+        SNPs(GSA_NEEDING_PROVIDER.encode(), resources_dir=str(tmp_path))
+    assert [(url, output.parent) for url, output in downloads.calls] == [
+        (
+            "https://sano-public.s3.eu-west-2.amazonaws.com/gsa_chrpos_map.txt.gz",
+            tmp_path.resolve(),
+        )
+    ]
 
 
 @pytest.mark.parametrize("as_bytes", [False, True])
@@ -356,10 +406,19 @@ def test_snps_raises_parse_error(tmp_path):
         SNPs(write(tmp_path, content))
 
 
-@pytest.mark.parametrize("exc", [FileNotFoundError("invented"), TypeError("invented")])
+@pytest.mark.parametrize(
+    "exc", [FileNotFoundError("invented"), ResourceError("invented")]
+)
 def test_snps_passes_provider_error_through(exc):
     with pytest.raises(type(exc)) as info:
         SNPs(GSA_NEEDING_PROVIDER.encode(), resources=RaisingResources(exc))
+    assert info.value is exc
+
+
+def test_snps_uses_given_provider_that_is_false():
+    exc = ResourceError("invented")
+    with pytest.raises(ResourceError) as info:
+        SNPs(GSA_NEEDING_PROVIDER.encode(), resources=FalsyRaisingResources(exc))
     assert info.value is exc
 
 

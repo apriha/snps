@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 
-from snps._rest import RestClient
 from snps.exceptions import ResourceError
+from snps.resources._rest import RestClient
 
 logger = logging.getLogger(__name__)
 _SERVER = "https://api.ncbi.nlm.nih.gov"

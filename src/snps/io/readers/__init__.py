@@ -43,7 +43,8 @@ from snps.io.readers._registry import (
 )
 from snps.io.readers._source import InputSource
 from snps.io.vcf.reader import FORMAT as VCF_FORMAT
-from snps.resources import ResourceProvider, get_default_provider
+from snps.resources import ResourceProvider
+from snps.resources._provider import default_provider
 
 __all__ = ["formats", "read_file"]
 
@@ -124,16 +125,6 @@ def _unsupported_layout(name: str, format_name: str) -> UnsupportedFormatError:
     )
 
 
-def _raised_by(exc: BaseException, resources: ResourceProvider) -> bool:
-    """Return whether a method of ``resources`` is in the traceback of ``exc``."""
-    tb = exc.__traceback__
-    while tb is not None:
-        if tb.tb_frame.f_locals.get("self") is resources:
-            return True
-        tb = tb.tb_next
-    return False
-
-
 def read_file(
     file: str | os.PathLike[str] | bytes | BinaryIO,
     *,
@@ -147,7 +138,8 @@ def read_file(
     file : str, os.PathLike, bytes or binary file object
         file to read, as for ``SNPs``
     resources : ResourceProvider, optional
-        provider of external resources; defaults to the default provider
+        Provider for external data. Defaults to the shared
+        :class:`~snps.resources.Resources` instance.
     rsids : collection of str, optional
         rsids to extract from a VCF file; empty for all
 
@@ -173,8 +165,8 @@ def read_file(
     ParseError
         if the file is in a supported format but its content cannot be parsed,
         or its compressed data is corrupt or truncated
-
-    Errors raised in a method of ``resources`` pass through unchanged.
+    ResourceError
+        if the provider cannot supply the data needed to read the file
 
     A VCF with no records containing a populated ``ID`` raises ``UnsupportedFormatError``.
     """
@@ -211,7 +203,7 @@ def _read_file(
             raise _unsupported_layout(name, fmt.name)
 
         if resources is None:
-            resources = get_default_provider()  # type: ignore[no-untyped-call]  # snps.resources is untyped
+            resources = default_provider()
 
         try:
             parsed = fmt.parse(ParseInput(source, header, resources, frozenset(rsids)))
@@ -243,9 +235,6 @@ def _read_file(
             pd.errors.ParserError,
             UnicodeDecodeError,
         ) as exc:
-            # a failure inside the provider is not a fault of the file
-            if _raised_by(exc, resources):
-                raise
             raise _parse_error(name, fmt.name, _problem(exc)) from exc
 
     data = SNPData(

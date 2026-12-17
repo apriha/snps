@@ -1,12 +1,21 @@
 """Committed test data served by :class:`FakeResources` and shared with test cases.
 
 This is the single source for the canned resource data the suite uses offline:
-assembly mapping data, PAR (RefSNP) lookups, and small chip-cluster / low-quality
-DataFrames. Keeping it here avoids duplicating the data across test modules.
+assembly mapping data, PAR (RefSNP) lookups, small chip-cluster / low-quality
+DataFrames, and the expected chromosome names and GRCh37 MT FASTA URL. Keeping it
+here avoids duplicating the data across test modules.
 """
 
 import numpy as np
 import pandas as pd
+
+# The chromosomes that have reference sequences and assembly maps, in order.
+CHROMOSOMES = [str(number) for number in range(1, 23)] + ["X", "Y", "MT"]
+
+GRCH37_MT_URL = (
+    "https://ftp.ensembl.org/pub/grch37/release-96/fasta/homo_sapiens/dna/"
+    "Homo_sapiens.GRCh37.dna.chromosome.MT.fa.gz"
+)
 
 
 def get_test_assembly_mapping_data(source, target, strands, mappings):

@@ -8,7 +8,7 @@ from snps.io.readers import _inspect_format, formats
 from snps.io.readers._common import detect_build_from_comments
 from snps.io.readers._registry import ParseInput, detect
 from snps.io.readers._source import InputSource, can_read
-from snps.resources import get_default_provider
+from snps.resources._provider import default_provider
 
 
 class Reader:
@@ -23,15 +23,17 @@ class Reader:
             file to read, as for ``SNPs``
         only_detect_source : bool
             only detect the source of the data
-        resources : Resources
-            instance of Resources
+        resources : ResourceProvider, optional
+            provider of the resource data needed to read some formats, such as
+            GSA; defaults to the shared :class:`~snps.resources.Resources`
+            instance
         rsids : tuple, optional
             rsids to extract if loading a VCF file
 
         """
         self._file = file
         self._only_detect_source = only_detect_source
-        self._resources = resources if resources is not None else get_default_provider()
+        self._resources = resources if resources is not None else default_provider()
         self._rsids = frozenset(rsids)
 
     def read(self):

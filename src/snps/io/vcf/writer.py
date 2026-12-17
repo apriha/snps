@@ -20,7 +20,7 @@ from snps.io.vcf._common import (
 )
 
 if TYPE_CHECKING:
-    from snps.resources import ReferenceSequence, ResourceProvider
+    from snps.resources import ResourceProvider
 
 _OUTPUT_COLUMNS = (*VCF_COLUMNS, "SAMPLE")
 _QUALITY_REFERENCE = "per Lu et al.: https://doi.org/10.1016/j.csbj.2021.06.040"
@@ -137,9 +137,7 @@ def _render_chromosome(task: _Task) -> _Chromosome:
     if not frame["genotype"].notna().any():
         return _Chromosome("", pd.DataFrame(), pd.DataFrame())
 
-    references: dict[str, ReferenceSequence] = task.resources.get_reference_sequences(  # type: ignore[no-untyped-call]  # Legacy provider
-        task.assembly, [task.chrom]
-    )
+    references = task.resources.get_reference_sequences(task.assembly, [task.chrom])
     sequence = references[task.chrom]
     try:
         contig = (
@@ -173,7 +171,7 @@ def _render_chromosome(task: _Task) -> _Chromosome:
         records = records.loc[inside]
         records["FORMAT"] = "GT"
     finally:
-        sequence.clear()  # type: ignore[no-untyped-call]  # Legacy reference sequence
+        sequence.clear()
 
     calls = frame.loc[records.index, ["genotype", "phased"]]
     if not calls["genotype"].notna().any():

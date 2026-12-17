@@ -39,7 +39,7 @@ def _parse(parse_input: ParseInput) -> ParsedData:
     # use the external mapping to turn
     # SNP names into rsids where possible
     df = df.merge(
-        resources.get_gsa_rsid(),  # type: ignore[no-untyped-call]  # snps.resources is untyped
+        resources.get_gsa_rsid(),
         how="left",  # left-hand join, gsa rsids may be NA
         left_on="rsid",
         right_on="gsaname_rsid",

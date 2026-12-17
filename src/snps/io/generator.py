@@ -237,7 +237,7 @@ class SyntheticSNPGenerator:
             shift = int(self.rng.integers(-1000, 1000))
             chrom = str(df.loc[idx, "chrom"])
             max_pos = self.chrom_sizes[chrom]
-            new_pos = max(1, min(int(df.loc[idx, "pos"]) + shift, max_pos))
+            new_pos = max(1, min(int(df["pos"].loc[idx]) + shift, max_pos))
             df.loc[idx, "pos"] = np.uint32(new_pos)
         return set(indices)
 

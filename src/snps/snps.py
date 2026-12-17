@@ -14,7 +14,8 @@ from snps.exceptions import UnsupportedFormatError
 from snps.io import Reader, Writer, get_empty_snps_dataframe
 from snps.io.readers import _read_file
 from snps.io.readers._source import can_read
-from snps.resources import get_default_provider
+from snps.resources import Resources
+from snps.resources._provider import default_provider
 from snps.utils import Parallelizer
 
 logger = logging.getLogger(__name__)
@@ -52,8 +53,8 @@ class SNPs:
         output_dir : str
             path to output directory
         resources_dir : str, optional
-            path to the resources cache directory used by the default provider; if not
-            set, an OS-specific cache directory is used (ignored if `resources` is given)
+            Cache directory for a new :class:`~snps.resources.Resources`
+            instance. Ignored if ``resources`` is supplied.
         deduplicate : bool
             deduplicate RSIDs and make SNPs available as `SNPs.duplicate`
         deduplicate_MT_chrom : bool
@@ -68,9 +69,8 @@ class SNPs:
         rsids : tuple, optional
             rsids to extract if loading a VCF file
         resources : ResourceProvider, optional
-            provider used to obtain external resources (assembly maps, GSA maps,
-            chip clusters, reference sequences, etc.); defaults to a pooch-backed
-            provider that downloads and caches resources as needed
+            Provider for external data. If both ``resources`` and
+            ``resources_dir`` are omitted, ``snps`` uses its shared provider.
         """
         self._file = file
         self._only_detect_source = only_detect_source
@@ -84,7 +84,12 @@ class SNPs:
         self._discrepant_merge_positions = pd.DataFrame()
         self._discrepant_merge_genotypes = pd.DataFrame()
         self._output_dir = output_dir
-        self._resources = resources or get_default_provider(resources_dir)
+        if resources is not None:
+            self._resources = resources
+        elif resources_dir is not None:
+            self._resources = Resources(cache_dir=resources_dir)
+        else:
+            self._resources = default_provider()
         self._parallelizer = Parallelizer(parallelize=parallelize, processes=processes)
         self._cluster = ""
         self._chip = ""

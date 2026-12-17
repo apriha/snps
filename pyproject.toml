@@ -77,7 +77,6 @@ warn_unreachable = true
 module = [
     "snps.io.reader",
     "snps.io.writer",
-    "snps.resources",
     "snps.snps",
     "snps.testing",
     "snps.utils",
@@ -86,6 +85,10 @@ ignore_errors = true
 
 [[tool.mypy.overrides]]
 module = "atomicwrites.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "pooch.*"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

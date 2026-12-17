@@ -1,4 +1,3 @@
-import gzip
 import os
 import tempfile
 from io import StringIO
@@ -12,6 +11,8 @@ from snps.io.readers import read_file
 from tests import BaseSNPsTestCase
 from tests.support import FakeResources
 from tests.support.cases import generic_snps_vcf
+from tests.support.data import GRCH37_MT_URL
+from tests.support.files import write_fasta
 from tests.support.inputs import vcf_bytes
 
 
@@ -448,21 +449,20 @@ rs1,1,101,DI
 class XYMTReferenceResources(FakeResources):
     """Synthetic GRCh37 FASTA for X, Y and the full mitochondrial length."""
 
-    def _fetch(self, url, filename):
-        path = Path(filename)
+    def _fetch(self, resource):
+        path = Path(resource.name)
         if path.suffixes[-2:] != [".fa", ".gz"]:
-            return super()._fetch(url, filename)
+            return super()._fetch(resource)
         chrom = path.name.split(".")[-3]
         if chrom not in {"X", "Y", "MT"}:
-            return super()._fetch(url, filename)
+            return super()._fetch(resource)
 
         start, end = (1, 16_569) if chrom == "MT" else (101, 102)
-        destination = Path(self._resources_dir) / path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with gzip.open(destination, "wt", encoding="ascii") as fasta:
-            fasta.write(f">synthetic chromosome:{chrom}:{start}:{end}\n")
-            fasta.write("A" * (end - start + 1) + "\n")
-        return str(destination)
+        return write_fasta(
+            self._cache_dir / path,
+            f">synthetic chromosome:{chrom}:{start}:{end}".encode(),
+            [b"A" * (end - start + 1)],
+        )
 
 
 @pytest.mark.parametrize(
@@ -480,7 +480,7 @@ def test_vcf_writes_one_copy_and_phased_calls_on_x_y_and_mt(
     ]
     snps = SNPs(
         vcf_bytes(*records, metadata=("##reference=GRCh37",)),
-        resources=XYMTReferenceResources(resources_dir=tmp_path),
+        resources=XYMTReferenceResources(cache_dir=tmp_path),
     )
     with StringIO() as output:
         assert snps.to_vcf(output, chrom_prefix="chr") is output
@@ -489,7 +489,7 @@ def test_vcf_writes_one_copy_and_phased_calls_on_x_y_and_mt(
     mt = next(
         line for line in vcf.splitlines() if line.startswith("##contig=<ID=chrMT,")
     )
-    assert ",length=16569,assembly=B37," in mt
+    assert f",URL={GRCH37_MT_URL},length=16569,assembly=B37," in mt
     rows = [line.split("\t") for line in vcf.splitlines() if not line.startswith("#")]
     assert [(row[0], row[1], row[3], row[-1]) for row in rows] == [
         (f"chr{chrom}", pos, "A", gt)

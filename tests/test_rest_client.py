@@ -1,87 +1,27 @@
 import errno
-import io
 import json
 import pickle
 import urllib.error
-from collections import deque
 from copy import deepcopy
-from email.message import Message
 from email.utils import formatdate
 
 import pytest
 
-from snps import _rest
 from snps.exceptions import ResourceError, SNPsError
-from snps.resources import Resources
+from snps.resources import Resources, _rest
+from tests.support.data import CHROMOSOMES
+from tests.support.files import files_in
+from tests.support.network import WALL_TIME, FakeTransport
 
 ENSEMBL = "https://rest.ensembl.org"
 NCBI = "https://api.ncbi.nlm.nih.gov/variation/v0/refsnp"
 ENDPOINT = "/synthetic/rs990001"
 URL = ENSEMBL + ENDPOINT
-WALL_TIME = 1_700_000_000
-
-
-class FakeTransport:
-    def __init__(self):
-        self.pending = deque()
-        self.calls = []
-        self.starts = []
-        self.sleeps = []
-        self.now = 0.0
-        self.wall_time = WALL_TIME
-        self.failed_bodies = []
-
-    @property
-    def urls(self):
-        return [request.full_url for request, _ in self.calls]
-
-    def urlopen(self, request, timeout):
-        self.calls.append((request, timeout))
-        self.starts.append(self.now)
-        assert self.pending, f"Unexpected request to {request.full_url}"
-        response = self.pending.popleft()
-        if isinstance(response, urllib.error.HTTPError):
-            self.failed_bodies.append(response.fp)
-        if isinstance(response, Exception):
-            raise response
-        return response
-
-    def monotonic(self):
-        return self.now
-
-    def time(self):
-        return self.wall_time + self.now
-
-    def sleep(self, seconds):
-        assert all(body.closed for body in self.failed_bodies)
-        self.sleeps.append(seconds)
-        self.now += seconds
-
-    def queue_bytes(self, data):
-        body = io.BytesIO(data)
-        self.pending.append(body)
-        return body
-
-    def queue_json(self, data):
-        return self.queue_bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"))
-
-    def queue_http_error(self, url, status, retry_after=None):
-        headers = Message()
-        if retry_after is not None:
-            headers["Retry-After"] = retry_after
-        error = urllib.error.HTTPError(
-            url, status, "Synthetic HTTP error", headers, io.BytesIO(b"error")
-        )
-        self.pending.append(error)
-        return error
 
 
 @pytest.fixture
 def transport(monkeypatch):
-    fake = FakeTransport()
-    monkeypatch.setattr(_rest.urllib.request, "urlopen", fake.urlopen)
-    monkeypatch.setattr(_rest, "time", fake)
-    return fake
+    return FakeTransport().install(monkeypatch)
 
 
 @pytest.fixture
@@ -251,7 +191,7 @@ def test_transport_error_names_url_and_preserves_cause(
     transport, rest_client, error_type
 ):
     error = error_type("Synthetic transport failure")
-    transport.pending.append(error)
+    transport.queue_error(error)
 
     with pytest.raises(ResourceError) as raised:
         rest_client.get_json(ENDPOINT)
@@ -337,7 +277,7 @@ def test_refsnp_follows_first_merge_id_and_paces_later_lookups(transport, tmp_pa
     subsequent = {**primary, "refsnp_id": "990007"}
     transport.queue_json({"nosnppos_snapshot_data": {"example": "unplaced"}})
     transport.queue_json(subsequent)
-    resources = Resources(resources_dir=tmp_path)
+    resources = Resources(cache_dir=tmp_path)
 
     assert resources.get_par_lookup("rs990001") == primary
     assert resources.get_par_lookup("rs990006") is None
@@ -359,7 +299,7 @@ def test_refsnp_transport_failure_raises_resource_error(
         transport.queue_json({"merged_snapshot_data": {"merged_into": ["990003"]}})
     failed_url = f"{NCBI}/{failed_id}"
     error = transport.queue_http_error(failed_url, 503)
-    resources = Resources(resources_dir=tmp_path)
+    resources = Resources(cache_dir=tmp_path)
 
     with pytest.raises(ResourceError) as raised:
         resources.get_par_lookup("rs990001")
@@ -378,7 +318,7 @@ def test_refsnp_invalid_merge_stops_after_one_lookup(
     transport, tmp_path, merged_into, message
 ):
     transport.queue_json({"merged_snapshot_data": {"merged_into": merged_into}})
-    resources = Resources(resources_dir=tmp_path)
+    resources = Resources(cache_dir=tmp_path)
 
     with pytest.raises(ResourceError, match=message):
         resources.get_par_lookup("rs990001")
@@ -387,7 +327,7 @@ def test_refsnp_invalid_merge_stops_after_one_lookup(
 
 
 def test_resources_can_be_deepcopied_and_pickled_after_lookup(transport, tmp_path):
-    resources = Resources(resources_dir=tmp_path)
+    resources = Resources(cache_dir=tmp_path)
     unplaced = {"nosnppos_snapshot_data": {"example": "unplaced"}}
     transport.queue_json(unplaced)
     assert resources.get_par_lookup("rs990001") is None
@@ -409,14 +349,13 @@ def test_resources_can_be_deepcopied_and_pickled_after_lookup(transport, tmp_pat
 
 
 def test_assembly_mapping_rolls_back_then_caches_all_chromosomes(transport, tmp_path):
-    chromosomes = [str(number) for number in range(1, 23)] + ["X", "Y", "MT"]
     urls = [
-        f"{ENSEMBL}/map/human/NCBI36/{chromosome}/GRCh37" for chromosome in chromosomes
+        f"{ENSEMBL}/map/human/NCBI36/{chromosome}/GRCh37" for chromosome in CHROMOSOMES
     ]
-    payloads = [{"mappings": [], "opaque": chromosome} for chromosome in chromosomes]
+    payloads = [{"mappings": [], "opaque": chromosome} for chromosome in CHROMOSOMES]
     archive = tmp_path / "NCBI36_GRCh37.tar.gz"
-    resources = Resources(resources_dir=tmp_path)
-    initial_files = {path for path in tmp_path.rglob("*") if path.is_file()}
+    resources = Resources(cache_dir=tmp_path)
+    initial_files = files_in(tmp_path)
     transport.queue_json(payloads[0])
     error = transport.queue_http_error(urls[1], 503)
 
@@ -428,19 +367,19 @@ def test_assembly_mapping_rolls_back_then_caches_all_chromosomes(transport, tmp_
     assert [url.removesuffix("?") for url in transport.urls] == urls[:2]
     assert error.fp.closed
     assert not archive.exists()
-    assert {path for path in tmp_path.rglob("*") if path.is_file()} == initial_files
+    assert files_in(tmp_path) == initial_files
 
     for payload in payloads:
         transport.queue_json(payload)
     result = resources.get_assembly_mapping_data("NCBI36", "GRCh37")
 
     assert [url.removesuffix("?") for url in transport.urls] == urls[:2] + urls
-    assert result == dict(zip(chromosomes, payloads))
-    assert list(result) == chromosomes
+    assert result == dict(zip(CHROMOSOMES, payloads))
+    assert list(result) == CHROMOSOMES
     assert archive.is_file()
     # Two starts from the failed run leave thirteen slots in the first second.
     assert transport.starts == [0] * 15 + [1] * 12
 
-    cached_resources = Resources(resources_dir=tmp_path)
+    cached_resources = Resources(cache_dir=tmp_path)
     assert cached_resources.get_assembly_mapping_data("NCBI36", "GRCh37") == result
     assert len(transport.calls) == 27

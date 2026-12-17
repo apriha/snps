@@ -83,7 +83,7 @@ def _parse(parse_input: ParseInput) -> ParsedData:
     else:
         # use an external source to map snp names to chromosome and position
         df = df.merge(
-            resources.get_gsa_chrpos(),  # type: ignore[no-untyped-call]  # snps.resources is untyped
+            resources.get_gsa_chrpos(),
             how="inner",  # inner join, everything must have a position
             left_on="SNP Name",
             right_on="gsaname_chrpos",
@@ -101,7 +101,7 @@ def _parse(parse_input: ParseInput) -> ParsedData:
         # if given RSIDs are not avaliable, then use the external mapping to turn
         # SNP names into rsids where possible
         df = df.merge(
-            resources.get_gsa_rsid(),  # type: ignore[no-untyped-call]  # snps.resources is untyped
+            resources.get_gsa_rsid(),
             how="left",  # left-hand join, gsa rsids may be NA
             left_on="SNP Name",
             right_on="gsaname_rsid",
@@ -123,7 +123,7 @@ def _parse(parse_input: ParseInput) -> ParsedData:
         # is reverse reference for some RSIDs before dbSNP 151.
 
         # load list of reversable rsids
-        dbsnp151 = resources.get_dbsnp_151_37_reverse()  # type: ignore[no-untyped-call]  # snps.resources is untyped
+        dbsnp151 = resources.get_dbsnp_151_37_reverse()
         # keep only the rsids
         dbsnp151 = dbsnp151.filter(items=("dbsnp151revrsid",), axis=1)
 

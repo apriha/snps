@@ -10,9 +10,8 @@ import pytest
 
 from snps import SNPs
 from snps.io import get_empty_snps_dataframe
-from snps.resources import set_default_provider
 from tests import BaseSNPsTestCase
-from tests.support import FakeResources, chip_clusters_df
+from tests.support import FakeResources, chip_clusters_df, default_provider_as
 
 
 @pytest.mark.parametrize(
@@ -288,8 +287,8 @@ class TestSnps(BaseSNPsTestCase):
         self.assertEqual(s.count, 0)
 
     def _run_remap_test(self, f, mappings):
-        set_default_provider(FakeResources(assembly_mapping_data=mappings))
-        f()
+        with default_provider_as(FakeResources(assembly_mapping_data=mappings)):
+            f()
 
     def test_remap_36_to_37(self):
         def f():
@@ -558,8 +557,8 @@ class TestSnps(BaseSNPsTestCase):
         return chip_clusters_df(pos=pos, cluster=cluster, length=length)
 
     def run_cluster_test(self, f, chip_clusters):
-        set_default_provider(FakeResources(chip_clusters=chip_clusters))
-        f()
+        with default_provider_as(FakeResources(chip_clusters=chip_clusters)):
+            f()
 
     def test_cluster(self):
         def f():
@@ -629,7 +628,7 @@ class TestSnps(BaseSNPsTestCase):
             self.assertEqual(s.cluster, "c1")
             self.assertEqual(s.build, 36)  # ensure copy gets remapped
 
-        set_default_provider(
+        with default_provider_as(
             FakeResources(
                 chip_clusters=self._get_chip_clusters(
                     pos=tuple(range(101, 104)), length=3
@@ -641,8 +640,8 @@ class TestSnps(BaseSNPsTestCase):
                     [101, 101, 102, 102, 103, 103, 0, 0],
                 ),
             )
-        )
-        f()
+        ):
+            f()
 
     def test_snps_qc(self):
         def f():
@@ -697,7 +696,7 @@ class TestSnps(BaseSNPsTestCase):
 
         # cluster detection runs on the remapped (build 37) SNPs rs1-rs3 at positions
         # 101-103, so the injected chip clusters match those positions to yield "c1".
-        set_default_provider(
+        with default_provider_as(
             FakeResources(
                 chip_clusters=self._get_chip_clusters(
                     pos=tuple(range(101, 104)), length=3
@@ -710,8 +709,8 @@ class TestSnps(BaseSNPsTestCase):
                 ),
                 low_quality_snps=self.get_low_quality_snps(pos=(102, 1001)),
             )
-        )
-        f()
+        ):
+            f()
 
 
 class TestSNPsMerge(TestSnps):

@@ -6,9 +6,13 @@ from unittest import TestCase
 import numpy as np
 
 from snps import SNPs
-from snps.resources import set_default_provider
 from snps.testing import SNPsTestMixin, create_simulated_snp_df
-from tests.support import FakeResources, chip_clusters_df, low_quality_snps_df
+from tests.support import (
+    FakeResources,
+    chip_clusters_df,
+    default_provider_as,
+    low_quality_snps_df,
+)
 from tests.support import data as _data
 from tests.support.cases import ReadCase, assert_matches_case, mixed_phase_snps
 from tests.support.inputs import INPUTS, given_as, package
@@ -160,9 +164,9 @@ class BaseSNPsTestCase(SNPsTestMixin, TestCase):
         else:
             # clusters do not overlap the SNPs, so no cluster is detected
             chip_clusters = chip_clusters_df(tuple(range(1001, 1009)), "c1", 8)
-        set_default_provider(
+        with default_provider_as(
             FakeResources(
                 chip_clusters=chip_clusters, low_quality_snps=low_quality_snps
             )
-        )
-        f()
+        ):
+            f()

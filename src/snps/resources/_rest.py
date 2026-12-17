@@ -36,7 +36,7 @@ _MAX_RETRIES = 3
 _RETRY_FALLBACK = 1.0
 
 
-def _retry_delay(header: str | None) -> float:
+def _retry_delay(header: str | None, fallback: float) -> float:
     """Convert a Retry-After field to a delay in seconds.
 
     References
@@ -48,7 +48,7 @@ def _retry_delay(header: str | None) -> float:
        https://github.com/Ensembl/ensembl-rest/wiki/Rate-Limits
     """
     if header is None:
-        return _RETRY_FALLBACK
+        return fallback
 
     value = header.strip(" \t")
     try:
@@ -60,25 +60,25 @@ def _retry_delay(header: str | None) -> float:
                 date = date.replace(tzinfo=timezone.utc)
             delay = date.timestamp() - time.time()
         else:
-            return _RETRY_FALLBACK
+            return fallback
     except (ValueError, OverflowError, OSError):
-        return _RETRY_FALLBACK
+        return fallback
 
-    return max(0.0, delay) if math.isfinite(delay) else _RETRY_FALLBACK
+    return max(0.0, delay) if math.isfinite(delay) else fallback
 
 
-def _sleep_before_retry(delay: float) -> None:
+def _sleep_before_retry(delay: float, fallback: float) -> None:
     if delay <= 0:
         return
     try:
         time.sleep(delay)
     except (OverflowError, OSError) as error:
-        if delay == _RETRY_FALLBACK or (
+        if delay == fallback or (
             isinstance(error, OSError)
             and error.errno not in (errno.EINVAL, errno.EOVERFLOW)
         ):
             raise
-        time.sleep(_RETRY_FALLBACK)
+        time.sleep(fallback)
 
 
 def _reject_json_constant(literal: str) -> Never:
@@ -129,20 +129,38 @@ class RestClient:
     def get_json(self, endpoint: str) -> dict[str, object]:
         """Return the entire JSON object from a GET request.
 
+        Retry transient failures up to three times when opening the request.
+
         Raises
         ------
         ResourceError
             The request failed or its response was unusable.
         """
         url = self._server + endpoint
+        try:
+            body = self._get_body(url)
+        except (OSError, HTTPException, ValueError, OverflowError) as error:
+            raise ResourceError(f"GET {url} failed") from error
+
+        try:
+            result: object = json.loads(
+                body.decode("utf-8"), parse_constant=_reject_json_constant
+            )
+            if not isinstance(result, dict):
+                raise ValueError("Expected a JSON object")
+        except (ValueError, RecursionError) as error:
+            raise ResourceError(f"GET {url} returned an unusable response") from error
+        return result
+
+    def _get_body(self, url: str) -> bytes:
         for attempt in range(_MAX_RETRIES + 1):
+            request = urllib.request.Request(
+                url, headers={"Content-Type": "application/json"}, method="GET"
+            )
+            self._admit_attempt()
+            backoff = 2.0**attempt
             try:
-                request = urllib.request.Request(
-                    url, headers={"Content-Type": "application/json"}, method="GET"
-                )
-                self._admit_attempt()
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    body = response.read()
+                response = urllib.request.urlopen(request, timeout=30)
             except urllib.error.HTTPError as error:
                 status = error.code
                 message = f"GET {url} failed with HTTP status {status}"
@@ -150,28 +168,30 @@ class RestClient:
                     error.close()
                 except (OSError, HTTPException, ValueError):
                     raise ResourceError(message) from error
-                if status != 429 or attempt == _MAX_RETRIES:
+                if status not in (429, 500, 502, 503, 504) or attempt == _MAX_RETRIES:
                     raise ResourceError(message) from error
                 retry_after = (
                     error.headers.get("Retry-After") if error.headers else None
                 )
-                delay = _retry_delay(retry_after)
-                try:
-                    _sleep_before_retry(delay)
-                except (OSError, OverflowError) as sleep_error:
-                    raise ResourceError(message) from sleep_error
-            except (OSError, HTTPException, ValueError, OverflowError) as error:
-                raise ResourceError(f"GET {url} failed") from error
+                fallback = _RETRY_FALLBACK if status == 429 else backoff
+                delay = _retry_delay(retry_after, fallback)
+            except OSError as error:
+                wrapped = error if isinstance(error, urllib.error.URLError) else None
+                reason: object = wrapped.reason if wrapped is not None else error
+                retryable = isinstance(reason, (TimeoutError, ConnectionError))
+                if not retryable and (attempt == 0 or wrapped is None):
+                    raise
+                detail = str(reason) or type(reason).__name__
+                message = f"GET {url} failed: {detail}"
+                if not retryable or attempt == _MAX_RETRIES:
+                    raise ResourceError(message) from error
+                delay = fallback = backoff
             else:
-                try:
-                    result: object = json.loads(
-                        body.decode("utf-8"), parse_constant=_reject_json_constant
-                    )
-                    if not isinstance(result, dict):
-                        raise ValueError("Expected a JSON object")
-                except (ValueError, RecursionError) as error:
-                    raise ResourceError(
-                        f"GET {url} returned an unusable response"
-                    ) from error
-                return result
+                with response as stream:
+                    body: bytes = stream.read()
+                return body
+            try:
+                _sleep_before_retry(delay, fallback)
+            except (OSError, OverflowError) as sleep_error:
+                raise ResourceError(message) from sleep_error
         raise AssertionError("Request attempt loop ended without a result")

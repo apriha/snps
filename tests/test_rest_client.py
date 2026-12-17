@@ -87,11 +87,16 @@ def test_http_429_close_failure_aborts_retry(transport, rest_client, monkeypatch
     assert transport.sleeps == []
 
 
-def test_http_429_sleep_range_error_falls_back_to_one_second(
-    transport, rest_client, monkeypatch
+@pytest.mark.parametrize(
+    ("status", "sleeps", "starts"),
+    [(429, [1, 1, 1], [0, 1, 2, 3]), (503, [1, 2, 4], [0, 1, 3, 7])],
+)
+def test_sleep_range_error_uses_retry_fallback(
+    transport, rest_client, monkeypatch, status, sleeps, starts
 ):
     delay = 9223372036
-    transport.queue_http_error(URL, 429, str(delay))
+    for _ in range(3):
+        transport.queue_http_error(URL, status, str(delay))
     transport.queue_json({})
     sleep = transport.sleep
     rejected_delays = []
@@ -106,10 +111,10 @@ def test_http_429_sleep_range_error_falls_back_to_one_second(
 
     assert rest_client.get_json(ENDPOINT) == {}
 
-    assert rejected_delays == [delay]
-    assert transport.sleeps == [1]
-    assert transport.urls == [URL, URL]
-    assert transport.starts == [0, 1]
+    assert rejected_delays == [delay] * 3
+    assert transport.sleeps == sleeps
+    assert transport.urls == [URL] * 4
+    assert transport.starts == starts
 
 
 @pytest.mark.parametrize(
@@ -166,15 +171,15 @@ def test_http_429_retry_after_date_uses_wall_time(
     assert transport.starts == [0, delay]
 
 
-def test_http_503_is_terminal_and_its_start_counts_toward_limit(transport, capsys):
-    error = transport.queue_http_error(URL, 503)
+def test_http_404_is_terminal_and_its_start_counts_toward_limit(transport, capsys):
+    error = transport.queue_http_error(URL, 404)
     client = _rest.RestClient(server=ENSEMBL, requests_per_second=1)
 
     with pytest.raises(ResourceError) as raised:
         client.get_json(ENDPOINT)
 
     assert URL in str(raised.value)
-    assert "503" in str(raised.value)
+    assert "404" in str(raised.value)
     assert raised.value.__cause__ is error
     assert transport.urls == [URL]
     assert transport.sleeps == []
@@ -186,19 +191,28 @@ def test_http_503_is_terminal_and_its_start_counts_toward_limit(transport, capsy
     assert transport.starts == [0, 1]
 
 
-@pytest.mark.parametrize("error_type", [urllib.error.URLError, TimeoutError])
+@pytest.mark.parametrize(
+    ("error_type", "delays", "message"),
+    [
+        (urllib.error.URLError, [], f"GET {URL} failed"),
+        (TimeoutError, [1, 2, 4], f"GET {URL} failed: Synthetic transport failure"),
+    ],
+)
 def test_transport_error_names_url_and_preserves_cause(
-    transport, rest_client, error_type
+    transport, rest_client, error_type, delays, message
 ):
-    error = error_type("Synthetic transport failure")
-    transport.queue_error(error)
+    errors = [
+        transport.queue_error(error_type("Synthetic transport failure"))
+        for _ in range(1 + len(delays))
+    ]
 
     with pytest.raises(ResourceError) as raised:
         rest_client.get_json(ENDPOINT)
 
-    assert URL in str(raised.value)
-    assert raised.value.__cause__ is error
-    assert transport.urls == [URL]
+    assert str(raised.value) == message
+    assert raised.value.__cause__ is errors[-1]
+    assert transport.urls == [URL] * len(errors)
+    assert transport.sleeps == delays
 
 
 @pytest.mark.parametrize(
@@ -298,7 +312,7 @@ def test_refsnp_transport_failure_raises_resource_error(
     if after_merge:
         transport.queue_json({"merged_snapshot_data": {"merged_into": ["990003"]}})
     failed_url = f"{NCBI}/{failed_id}"
-    error = transport.queue_http_error(failed_url, 503)
+    error = transport.queue_http_error(failed_url, 404)
     resources = Resources(cache_dir=tmp_path)
 
     with pytest.raises(ResourceError) as raised:
@@ -357,12 +371,12 @@ def test_assembly_mapping_rolls_back_then_caches_all_chromosomes(transport, tmp_
     resources = Resources(cache_dir=tmp_path)
     initial_files = files_in(tmp_path)
     transport.queue_json(payloads[0])
-    error = transport.queue_http_error(urls[1], 503)
+    error = transport.queue_http_error(urls[1], 404)
 
     with pytest.raises(ResourceError) as raised:
         resources.get_assembly_mapping_data("NCBI36", "GRCh37")
 
-    assert "503" in str(raised.value)
+    assert "404" in str(raised.value)
     assert urls[1] in str(raised.value)
     assert [url.removesuffix("?") for url in transport.urls] == urls[:2]
     assert error.fp.closed
@@ -383,3 +397,97 @@ def test_assembly_mapping_rolls_back_then_caches_all_chromosomes(transport, tmp_
     cached_resources = Resources(cache_dir=tmp_path)
     assert cached_resources.get_assembly_mapping_data("NCBI36", "GRCh37") == result
     assert len(transport.calls) == 27
+
+
+@pytest.mark.parametrize(
+    ("status", "retry_after", "delay"),
+    [(500, None, 1), (502, "later", 1), (503, "2.5", 2.5), (504, None, 1)],
+)
+def test_recovers_from_server_error(rest_client, transport, status, retry_after, delay):
+    failure = transport.queue_http_error(URL, status, retry_after=retry_after)
+    transport.queue_json({"id": "rs990001"})
+
+    assert rest_client.get_json(ENDPOINT) == {"id": "rs990001"}
+    assert transport.urls == [URL, URL]
+    assert transport.sleeps == [delay]
+    assert failure.fp.closed
+
+
+def test_repeated_503_reports_last_failure(rest_client, transport):
+    failures = [transport.queue_http_error(URL, 503) for _ in range(4)]
+
+    with pytest.raises(ResourceError) as caught:
+        rest_client.get_json(ENDPOINT)
+
+    assert transport.urls == [URL] * 4
+    assert transport.sleeps == [1, 2, 4]
+    assert URL in str(caught.value)
+    assert "503" in str(caught.value)
+    assert caught.value.__cause__ is failures[-1]
+    assert all(failure.fp.closed for failure in failures)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        TimeoutError("request timed out"),
+        ConnectionError("connection dropped"),
+        urllib.error.URLError(TimeoutError("request timed out")),
+        urllib.error.URLError(ConnectionError("connection dropped")),
+    ],
+    ids=["timeout", "connection", "wrapped-timeout", "wrapped-connection"],
+)
+def test_recovers_from_transport_error(rest_client, transport, failure):
+    transport.queue_error(failure)
+    transport.queue_json({})
+
+    assert rest_client.get_json(ENDPOINT) == {}
+    assert transport.urls == [URL, URL]
+    assert transport.sleeps == [1]
+
+
+def test_mixed_failures_share_one_retry_budget(rest_client, transport):
+    server_error = transport.queue_http_error(URL, 500)
+    rate_limit = transport.queue_http_error(URL, 429)
+    transport.queue_error(ConnectionError("connection dropped"))
+    last = transport.queue_error(urllib.error.URLError(TimeoutError("read timed out")))
+
+    with pytest.raises(ResourceError) as caught:
+        rest_client.get_json(ENDPOINT)
+
+    assert transport.urls == [URL] * 4
+    # The 429 uses its one-second fallback and consumes the second retry.
+    assert transport.sleeps == [1, 1, 4]
+    assert URL in str(caught.value)
+    assert "read timed out" in str(caught.value)
+    assert caught.value.__cause__ is last
+    assert server_error.fp.closed
+    assert rate_limit.fp.closed
+
+
+def test_501_fails_immediately(rest_client, transport):
+    failure = transport.queue_http_error(URL, 501)
+
+    with pytest.raises(ResourceError) as caught:
+        rest_client.get_json(ENDPOINT)
+
+    assert transport.urls == [URL]
+    assert transport.sleeps == []
+    assert URL in str(caught.value)
+    assert "501" in str(caught.value)
+    assert caught.value.__cause__ is failure
+    assert failure.fp.closed
+
+
+def test_dns_failure_after_500_stops_retries(rest_client, transport):
+    transport.queue_http_error(URL, 500)
+    failure = transport.queue_error(urllib.error.URLError("name resolution failed"))
+
+    with pytest.raises(ResourceError) as caught:
+        rest_client.get_json(ENDPOINT)
+
+    assert transport.urls == [URL, URL]
+    assert transport.sleeps == [1]
+    assert URL in str(caught.value)
+    assert "name resolution failed" in str(caught.value)
+    assert caught.value.__cause__ is failure

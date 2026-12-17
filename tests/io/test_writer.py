@@ -457,11 +457,12 @@ class XYMTReferenceResources(FakeResources):
         if chrom not in {"X", "Y", "MT"}:
             return super()._fetch(resource)
 
-        start, end = (1, 16_569) if chrom == "MT" else (101, 102)
+        bases = b"A" * 16_569 if chrom == "MT" else b"N" * 100 + b"AAN"
+        start, end = (101, 102) if chrom == "Y" else (1, len(bases))
         return write_fasta(
             self._cache_dir / path,
             f">synthetic chromosome:{chrom}:{start}:{end}".encode(),
-            [b"A" * (end - start + 1)],
+            [bases],
         )
 
 
@@ -541,3 +542,27 @@ def test_vcf_indel_header_keeps_supported_record_with_shared_id():
     assert [line for line in vcf.splitlines() if not line.startswith("#")] == [
         "1\t101\trs1\tA\t<DEL>\t.\t.\tSVTYPE=DEL;IMPRECISE\tGT\t0/1"
     ]
+
+
+def test_to_vcf_uses_full_y_sequence_at_masked_ends(tmp_path: Path) -> None:
+    input_bytes = vcf_bytes(
+        "Y\t1\trs1\tA\tC\t.\t.\t.\tGT\t0",
+        "Y\t101\trs2\tA\tC\t.\t.\t.\tGT\t0",
+        "Y\t103\trs3\tA\tC\t.\t.\t.\tGT\t1",
+        "Y\t104\trs4\tA\tC\t.\t.\t.\tGT\t1",
+        metadata=("##reference=GRCh37",),
+    )
+    snps = SNPs(input_bytes, resources=XYMTReferenceResources(cache_dir=tmp_path))
+    output = StringIO()
+
+    snps.to_vcf(output)
+
+    # The header spans only the two As. At both masked ends, REF is N and
+    # the call is ALT (1). At 101 the A call matches REF (0). Y ends at 103.
+    rows = [line for line in output.getvalue().splitlines() if not line.startswith("#")]
+    assert rows == [
+        "Y\t1\trs1\tN\tA\t.\t.\t.\tGT\t1",
+        "Y\t101\trs2\tA\t.\t.\t.\t.\tGT\t0",
+        "Y\t103\trs3\tN\tC\t.\t.\t.\tGT\t1",
+    ]
+    assert snps.discrepant_vcf_position.index.tolist() == ["rs4"]

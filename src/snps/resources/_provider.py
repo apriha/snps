@@ -518,7 +518,7 @@ class Resources:
         Raises
         ------
         ResourceError
-            if a snapshot could not be fetched or its merge metadata was unusable
+            if a snapshot could not be fetched or its merge or placement data was malformed
 
         References
         ----------

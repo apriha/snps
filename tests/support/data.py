@@ -186,26 +186,22 @@ def GRCh37_GRCh38_PAR():
                         "assembly": "GRCh38",
                     },
                 },
-            ]
-        },
-        "Y": {
-            "mappings": [
                 {
                     "original": {
-                        "seq_region_name": "Y",
+                        "seq_region_name": "X",
                         "strand": 1,
-                        "start": 535258,
-                        "end": 535258,
+                        "start": 585258,
+                        "end": 585258,
                         "assembly": "GRCh37",
                     },
                     "mapped": {
-                        "seq_region_name": "Y",
+                        "seq_region_name": "X",
                         "strand": 1,
                         "start": 624523,
                         "end": 624523,
                         "assembly": "GRCh38",
                     },
-                }
+                },
             ]
         },
     }

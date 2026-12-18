@@ -304,6 +304,15 @@ def test_refsnp_follows_first_merge_id_and_paces_later_lookups(transport, tmp_pa
     assert transport.starts == [0, 1, 2, 3, 4]
 
 
+def test_refsnp_reports_malformed_primary_at_merged_endpoint(transport, tmp_path):
+    transport.queue_json({"merged_snapshot_data": {"merged_into": ["990003"]}})
+    transport.queue_json({"primary_snapshot_data": {"placements_with_allele": {}}})
+    resources = Resources(cache_dir=tmp_path)
+
+    with pytest.raises(ResourceError, match=f"{NCBI}/990003"):
+        resources.get_par_lookup("rs990001")
+
+
 @pytest.mark.parametrize("after_merge", [False, True])
 def test_refsnp_transport_failure_raises_resource_error(
     transport, tmp_path, after_merge

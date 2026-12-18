@@ -42,7 +42,7 @@ genotype data*
 - Deduplicate RSIDs
 - Deduplicate alleles in the non-PAR regions of the X and Y chromosomes for males
 - Deduplicate alleles on MT
-- Assign PAR SNPs to the X or Y chromosome
+- Optionally assign verified PAR SNPs to their X-chromosome coordinates
 
 ### Analysis
 

@@ -41,6 +41,22 @@ def test_single_build_marker(rsid, chromosome, position, genotype, expected_buil
     assert snps.build_detected is True
 
 
+def test_par_assignment_extends_chromosome_categories():
+    snps = SNPs(
+        b"rsid,chromosome,position,genotype\nrs28736870,PAR,220770,AG\n",
+        assign_par_snps=False,
+        resources=FakeResources(),
+    )
+    snps._snps["chrom"] = pd.Categorical(snps._snps["chrom"], categories=["PAR"])
+
+    snps._assign_par_snps(["rs28736870"])
+
+    assert snps.build == 37
+    assert snps.build_detected
+    assert snps.snps["chrom"].tolist() == ["X"]
+    assert snps.snps["chrom"].cat.categories.tolist() == ["PAR", "X"]
+
+
 class TestSnps(BaseSNPsTestCase):
     @staticmethod
     def empty_snps():
@@ -414,8 +430,8 @@ class TestSnps(BaseSNPsTestCase):
             chromosomes_remapped, chromosomes_not_remapped = s.remap(38)
             self.assertEqual(s.build, 38)
             self.assertEqual(s.assembly, "GRCh38")
-            self.assertEqual(len(chromosomes_remapped), 2)
-            self.assertEqual(len(chromosomes_not_remapped), 1)
+            self.assertEqual(chromosomes_remapped, ["X"])
+            self.assertEqual(chromosomes_not_remapped, ["PAR"])
             self.assertEqual(s.count, 3)
             self.assert_frame_equal_with_string_index(
                 s.snps, self.snps_GRCh38_PAR(), check_exact=True

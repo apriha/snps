@@ -119,17 +119,17 @@ class BaseSNPsTestCase(SNPsTestMixin, TestCase):
 
     def snps_GRCh37_PAR(self):
         return self.create_snp_df(
-            rsid=["rs28736870", "rs113378274", "rs113313554", "rs758419898"],
-            chrom=["X", "X", "Y", "PAR"],
-            pos=[220770, 91941056, 535258, 1],
+            rsid=["rs28736870", "rs113313554", "rs113378274", "rs758419898"],
+            chrom=["X", "X", "X", "PAR"],
+            pos=[220770, 585258, 91941056, 1],
             genotype=["AA", "AA", "AA", "AA"],
         )
 
     def snps_GRCh38_PAR(self):
         return self.create_snp_df(
-            rsid=["rs28736870", "rs113378274", "rs113313554"],
-            chrom=["X", "X", "Y"],
-            pos=[304103, 92686057, 624523],
+            rsid=["rs28736870", "rs113313554", "rs113378274"],
+            chrom=["X", "X", "X"],
+            pos=[304103, 624523, 92686057],
             genotype=["AA", "AA", "AA"],
         )
 

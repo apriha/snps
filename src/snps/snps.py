@@ -3,7 +3,9 @@
 import copy
 import logging
 import os
+import re
 import warnings
+from collections import defaultdict
 from dataclasses import replace
 
 import numpy as np
@@ -16,6 +18,7 @@ from snps.io.readers import _read_file
 from snps.io.readers._source import can_read
 from snps.resources import Resources
 from snps.resources._provider import default_provider
+from snps.resources._variation import _par_placements
 from snps.utils import Parallelizer
 
 logger = logging.getLogger(__name__)
@@ -49,7 +52,8 @@ class SNPs:
         only_detect_source : bool
             only detect the source of the data
         assign_par_snps : bool
-            assign PAR SNPs to the X and Y chromosomes
+            assign verified PAR SNPs to their X-chromosome coordinates.
+            Unmatched rows keep their original chromosome and position.
         output_dir : str
             path to output directory
         resources_dir : str, optional
@@ -133,6 +137,8 @@ class SNPs:
             self._snps = self._snps.rename(index=multi_rsids)
 
             if not self._snps.empty:
+                if assign_par_snps:
+                    par_rsids = self._snps.index[self._snps["chrom"] == "PAR"].unique()
                 self.sort()
 
                 if deduplicate:
@@ -151,15 +157,20 @@ class SNPs:
                             self._data, build=build, build_detected=True
                         )
 
+                # Assigned PAR rows must not affect the XY cleanup decision.
+                clean_XY = False
+                if deduplicate_XY_chrom:
+                    chrom = (
+                        "X" if deduplicate_XY_chrom is True else deduplicate_XY_chrom
+                    )
+                    clean_XY = self.determine_sex(chrom=chrom) == "Male"
+
                 if assign_par_snps:
-                    self._assign_par_snps()
+                    self._assign_par_snps(par_rsids)
                     self.sort()
 
-                if deduplicate_XY_chrom:
-                    if (
-                        deduplicate_XY_chrom is True and self.determine_sex() == "Male"
-                    ) or self.determine_sex(chrom=deduplicate_XY_chrom) == "Male":
-                        self._deduplicate_XY_chrom()
+                if clean_XY:
+                    self._deduplicate_XY_chrom()
 
                 if deduplicate_MT_chrom:
                     self._deduplicate_MT_chrom()
@@ -830,8 +841,8 @@ class SNPs:
     def _filter(self, chrom=""):
         return self._data._filter(chrom)
 
-    def _assign_par_snps(self):
-        """Assign PAR SNPs to the X or Y chromosome using SNP position.
+    def _assign_par_snps(self, par_rsids):
+        """Match PAR rows to RefSNP placements by build and position.
 
         References
         -----
@@ -849,50 +860,94 @@ class SNPs:
            http://www.ncbi.nlm.nih.gov/SNP/
         """
         snps = self._snps
-        for rsid in snps.loc[snps["chrom"] == "PAR"].index.values:
-            if "rs" in rsid:
-                response = self._resources.get_par_lookup(rsid)
+        rows = np.flatnonzero((snps["chrom"] == "PAR").to_numpy())
+        positions_by_rsid = defaultdict(list)
+        for row, rsid, position in zip(
+            rows, snps.index[rows], snps["pos"].iloc[rows], strict=True
+        ):
+            if re.fullmatch(r"rs[0-9]+", rsid):
+                positions_by_rsid[rsid].append((row, position))
 
-                if response is not None:
-                    for item in response["primary_snapshot_data"][
-                        "placements_with_allele"
-                    ]:
-                        if "NC_000023" in item["seq_id"]:
-                            assigned = self._assign_snp(
-                                snps, rsid, item["alleles"], "X"
-                            )
-                        elif "NC_000024" in item["seq_id"]:
-                            assigned = self._assign_snp(
-                                snps, rsid, item["alleles"], "Y"
-                            )
-                        else:
-                            assigned = False
+        matching_rows = []
+        possible_builds = None
+        detected = self._data.build_detected
+        build = self.build
+        regions_by_build = {}
+        for rsid in par_rsids:
+            positions = positions_by_rsid.get(rsid)
+            if positions is None:
+                continue
+            snapshot = self._resources.get_par_lookup(rsid)
+            if snapshot is None:
+                continue
 
-                        if assigned:
-                            if not self._data.build_detected:
-                                self._data = replace(
-                                    self._data,
-                                    build=self._extract_build(item),
-                                    build_detected=True,
-                                )
-                            break
+            candidates = defaultdict(lambda: defaultdict(set))
+            observed = {position for _, position in positions}
+            for placement_build, chrom, position in _par_placements(snapshot, rsid):
+                if position not in observed or (detected and placement_build != build):
+                    continue
+                if chrom == "X":
+                    candidates[position][placement_build].add(position)
+                    continue
 
-    def _assign_snp(self, snps, rsid, alleles, chrom):
-        # only assign SNP if positions match (i.e., same build)
-        for allele in alleles:
-            allele_pos = allele["allele"]["spdi"]["position"]
-            # ref SNP positions seem to be 0-based...
-            if allele_pos == snps.loc[rsid].pos - 1:
-                snps.loc[rsid, "chrom"] = chrom
-                return True
-        return False
+                if placement_build not in regions_by_build:
+                    regions_by_build[placement_build] = self._par_y_intervals(
+                        placement_build
+                    )
+                for x_start, y_start, y_stop in regions_by_build[placement_build]:
+                    if y_start <= position <= y_stop:
+                        candidates[position][placement_build].add(
+                            x_start + (position - y_start)
+                        )
 
-    def _extract_build(self, item):
-        assembly_name = item["placement_annot"]["seq_id_traits_by_assembly"][0][
-            "assembly_name"
-        ]
-        assembly_name = assembly_name.split(".")[0]
-        return int(assembly_name[-2:])
+            for row, position in positions:
+                if position in candidates:
+                    matches = candidates[position]
+                    matching_rows.append((row, matches))
+                    if possible_builds is None:
+                        possible_builds = set(matches)
+                    else:
+                        possible_builds.intersection_update(matches)
+
+        if not detected:
+            if possible_builds is None or len(possible_builds) != 1:
+                return
+            build = possible_builds.pop()
+            self._data = replace(self._data, build=build, build_detected=True)
+
+        assigned_rows = []
+        x_positions = []
+        for row, matches in matching_rows:
+            answers = matches.get(build, ())
+            if len(answers) == 1:
+                assigned_rows.append(row)
+                x_positions.append(next(iter(answers)))
+
+        if assigned_rows:
+            chrom = snps["chrom"]
+            if (
+                isinstance(chrom.dtype, pd.CategoricalDtype)
+                and "X" not in chrom.cat.categories
+            ):
+                snps["chrom"] = chrom.cat.add_categories("X")
+            snps.iloc[assigned_rows, snps.columns.get_loc("chrom")] = "X"
+            snps.iloc[assigned_rows, snps.columns.get_loc("pos")] = np.asarray(
+                x_positions, dtype=snps["pos"].dtype
+            )
+
+    def _par_y_intervals(self, build):
+        """Return X starts paired with inclusive Y intervals by PAR region."""
+        regions = self.get_par_regions(build).set_index("region")
+        x_starts = regions.loc[regions["chrom"] == "X", "start"]
+        y_regions = regions.loc[regions["chrom"] == "Y"]
+        return list(
+            zip(
+                x_starts.reindex(y_regions.index),
+                y_regions["start"],
+                y_regions["stop"],
+                strict=True,
+            )
+        )
 
     def detect_build(self):
         """Detect the genome build from build marker positions.

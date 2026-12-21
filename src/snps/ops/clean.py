@@ -1,0 +1,320 @@
+"""Cleaning operations on normalized SNP data."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from functools import partial
+from types import MappingProxyType
+from typing import cast
+
+import numpy as np
+import pandas as pd
+
+from snps.constants import PAR_REGIONS
+from snps.data import SNPData, get_empty_snps_dataframe
+from snps.ops.build import detect_build
+from snps.resources._protocol import ResourceProvider
+from snps.resources._provider import default_provider
+from snps.resources._variation import _par_placements
+from snps.results import CleanResult, _copy_report
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class CleanStepResult:
+    """Data and normalized reports returned by a cleaning step."""
+
+    data: SNPData
+    _reports: Mapping[str, pd.DataFrame]
+
+    def __init__(self, data: SNPData, reports: Mapping[str, pd.DataFrame]) -> None:
+        object.__setattr__(self, "data", data)
+        object.__setattr__(
+            self,
+            "_reports",
+            {name: _copy_report(frame) for name, frame in reports.items()},
+        )
+
+    @property
+    def reports(self) -> Mapping[str, pd.DataFrame]:
+        """Return a read-only mapping of report names to detached frames."""
+        return MappingProxyType(
+            {name: _copy_report(frame) for name, frame in self._reports.items()}
+        )
+
+
+CleanStep = Callable[[SNPData, ResourceProvider | None], CleanStepResult]
+
+
+def _first_rsid(rsid: str) -> str:
+    return rsid.split(",", 1)[0]
+
+
+def rename_rsids(data: SNPData, resources: ResourceProvider | None) -> CleanStepResult:
+    """Keep the first ID of compound rsIDs."""
+    return CleanStepResult(data.with_frame(data._frame.rename(index=_first_rsid)), {})
+
+
+def sort(data: SNPData, resources: ResourceProvider | None) -> CleanStepResult:
+    """Sort rows by chromosome and position."""
+    return CleanStepResult(data.sort(), {})
+
+
+def deduplicate_rsids(
+    data: SNPData, resources: ResourceProvider | None
+) -> CleanStepResult:
+    """Keep the first row per rsID and report its duplicates."""
+    duplicate = data._frame.index.duplicated(keep="first")
+    return CleanStepResult(
+        data.with_frame(data._frame.loc[~duplicate]),
+        {
+            "duplicate": pd.concat(
+                [get_empty_snps_dataframe(), data.frame.loc[duplicate]]
+            ),
+        },
+    )
+
+
+def resolve_build(
+    data: SNPData,
+    resources: ResourceProvider | None,
+    *,
+    report_mixed: Callable[[Counter[int]], None] | None = None,
+) -> CleanStepResult:
+    """Infer an unknown build, falling back to GRCh37."""
+    if not data.build_detected:
+        build = detect_build(data, report_mixed=report_mixed)
+        data = replace(data, build=build or 37, build_detected=bool(build))
+    return CleanStepResult(data, {})
+
+
+def _deduplicate_alleles(data: SNPData, rsids: pd.Index) -> SNPData:
+    frame = data._frame.copy(deep=False)
+    frame.loc[rsids, "genotype"] = frame.loc[rsids, "genotype"].apply(lambda x: x[0])
+    return data.with_frame(frame)
+
+
+def deduplicate_xy(
+    data: SNPData, resources: ResourceProvider | None
+) -> CleanStepResult:
+    """Shorten non-PAR X and Y homozygotes and report heterozygotes."""
+    data, report = _deduplicate_xy(data, get_empty_snps_dataframe())
+    return CleanStepResult(data, {"discrepant_xy": report})
+
+
+def _deduplicate_xy(
+    data: SNPData, report: pd.DataFrame
+) -> tuple[SNPData, pd.DataFrame]:
+    for chrom in ("X", "Y"):
+        discrepant = _get_non_par_snps(data, chrom)
+        report = pd.concat([report, data.frame.loc[discrepant]])
+        data = data.with_frame(data._frame.drop(discrepant))
+        rsids = _get_non_par_snps(data, chrom, heterozygous=False)
+        data = _deduplicate_alleles(data, rsids)
+    return data, report
+
+
+def deduplicate_mt(
+    data: SNPData, resources: ResourceProvider | None
+) -> CleanStepResult:
+    """Shorten MT homozygotes and report heterozygotes."""
+    frame = data.frame
+    heterozygous = frame.loc[data.heterozygous("MT").index].index
+    report = pd.concat([get_empty_snps_dataframe(), frame.loc[heterozygous]])
+    data = data.with_frame(data._frame.drop(heterozygous))
+    data = _deduplicate_alleles(data, data.homozygous("MT").index)
+    return CleanStepResult(data, {"heterozygous_mt": report})
+
+
+def assign_par_and_clean_xy(
+    data: SNPData,
+    resources: ResourceProvider | None,
+    *,
+    par_rsids: Iterable[str] | None = None,
+    sex_chrom: str | None = "X",
+) -> CleanStepResult:
+    """Assign PAR placements and clean XY using the original sex evidence."""
+    # A newly assigned X call must not trigger or suppress cleanup.
+    clean_xy = sex_chrom is not None and data.determine_sex(chrom=sex_chrom) == "Male"
+    if par_rsids is not None:
+        data = assign_par(
+            data, par_rsids, resources if resources is not None else default_provider()
+        ).sort()
+    if clean_xy:
+        return deduplicate_xy(data, resources)
+    return CleanStepResult(data, {})
+
+
+def cleaning_steps(
+    *,
+    deduplicate: bool = True,
+    par_rsids: Iterable[str] | None = None,
+    sex_chrom: str | None = "X",
+    clean_mt: bool = True,
+    report_mixed: Callable[[Counter[int]], None] | None = None,
+) -> tuple[CleanStep, ...]:
+    """Select cleaning steps in constructor order."""
+    steps: list[CleanStep] = [rename_rsids, sort]
+    if deduplicate:
+        steps.append(deduplicate_rsids)
+    steps.append(partial(resolve_build, report_mixed=report_mixed))
+    if par_rsids is not None or sex_chrom is not None:
+        steps.append(
+            partial(assign_par_and_clean_xy, par_rsids=par_rsids, sex_chrom=sex_chrom)
+        )
+    if clean_mt:
+        steps.append(deduplicate_mt)
+    return tuple(steps)
+
+
+DEFAULT_STEPS: tuple[CleanStep, ...] = cleaning_steps()
+
+
+def par_lookup_order(data: SNPData) -> tuple[str, ...]:
+    """Return PAR rsIDs in input order after resolving compound IDs."""
+    frame = data._frame
+    return tuple(
+        dict.fromkeys(
+            _first_rsid(rsid) for rsid in frame.index[frame["chrom"] == "PAR"].unique()
+        )
+    )
+
+
+def clean(
+    data: SNPData,
+    *,
+    steps: Sequence[CleanStep] = DEFAULT_STEPS,
+    resources: ResourceProvider | None = None,
+) -> CleanResult:
+    """Run the selected steps and return cleaned data and reports."""
+    reports: dict[str, pd.DataFrame] = {}
+    if data.count:
+        for step in steps:
+            step_result = step(data, resources)
+            data = step_result.data
+            reports.update(step_result._reports)
+    for name in ("duplicate", "discrepant_xy", "heterozygous_mt"):
+        if name not in reports:
+            reports[name] = get_empty_snps_dataframe()
+    return CleanResult(
+        data, reports["duplicate"], reports["discrepant_xy"], reports["heterozygous_mt"]
+    )
+
+
+def assign_par(
+    data: SNPData, par_rsids: Iterable[str], resources: ResourceProvider
+) -> SNPData:
+    """Match PAR rows to RefSNP placements by build and position.
+
+    References
+    ----------
+    1. National Center for Biotechnology Information, Variation Services, RefSNP,
+       https://api.ncbi.nlm.nih.gov/variation/v0/
+    2. Yates et. al. (doi:10.1093/bioinformatics/btu613),
+       `<http://europepmc.org/search/?query=DOI:10.1093/bioinformatics/btu613>`_
+    3. Zerbino et. al. (doi.org/10.1093/nar/gkx1098), https://doi.org/10.1093/nar/gkx1098
+    4. Sherry ST, Ward MH, Kholodov M, Baker J, Phan L, Smigielski EM, Sirotkin K.
+       dbSNP: the NCBI database of genetic variation. Nucleic Acids Res. 2001 Jan 1;
+       29(1):308-11.
+    5. Database of Single Nucleotide Polymorphisms (dbSNP). Bethesda (MD): National Center
+       for Biotechnology Information, National Library of Medicine. dbSNP accession:
+       rs28736870, rs113313554, and rs758419898 (dbSNP Build ID: 151). Available from:
+       http://www.ncbi.nlm.nih.gov/SNP/
+    """
+    snps = data._frame.copy(deep=False)
+    rows = np.flatnonzero((snps["chrom"] == "PAR").to_numpy())
+    positions_by_rsid: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    for row_index, rsid, position in zip(
+        rows, snps.index[rows], snps["pos"].iloc[rows], strict=True
+    ):
+        if re.fullmatch(r"rs[0-9]+", rsid):
+            positions_by_rsid[rsid].append((int(row_index), position))
+
+    matching_rows = []
+    possible_builds = None
+    detected = data.build_detected
+    build = data.build
+    for rsid in par_rsids:
+        positions = positions_by_rsid.get(rsid)
+        if positions is None:
+            continue
+        snapshot = resources.get_par_lookup(rsid)
+        if snapshot is None:
+            continue
+
+        candidates: dict[int, dict[int, set[int]]] = defaultdict(
+            lambda: defaultdict(set)
+        )
+        observed = {position for _, position in positions}
+        for placement_build, placement_chrom, position in _par_placements(
+            snapshot, rsid
+        ):
+            if position not in observed or (detected and placement_build != build):
+                continue
+            if placement_chrom == "X":
+                candidates[position][placement_build].add(position)
+                continue
+
+            regions = PAR_REGIONS[placement_build]
+            for region, (y_start, y_stop) in regions["Y"].items():
+                if y_start <= position <= y_stop:
+                    x_start, _ = regions["X"][region]
+                    candidates[position][placement_build].add(
+                        x_start + (position - y_start)
+                    )
+
+        for row, position in positions:
+            if position in candidates:
+                matches = candidates[position]
+                matching_rows.append((row, matches))
+                if possible_builds is None:
+                    possible_builds = set(matches)
+                else:
+                    possible_builds.intersection_update(matches)
+
+    if not detected:
+        if possible_builds is None or len(possible_builds) != 1:
+            return data
+        build = possible_builds.pop()
+        data = replace(data, build=build, build_detected=True)
+
+    assigned_rows = []
+    x_positions = []
+    for row, matches in matching_rows:
+        answers = matches.get(build, ())
+        if len(answers) == 1:
+            assigned_rows.append(row)
+            x_positions.append(next(iter(answers)))
+
+    if assigned_rows:
+        chrom = snps["chrom"]
+        if (
+            isinstance(chrom.dtype, pd.CategoricalDtype)
+            and "X" not in chrom.cat.categories
+        ):
+            snps["chrom"] = chrom.cat.add_categories("X")
+        snps.iloc[assigned_rows, cast(int, snps.columns.get_loc("chrom"))] = "X"
+        snps.iloc[assigned_rows, cast(int, snps.columns.get_loc("pos"))] = np.asarray(
+            x_positions, dtype=snps["pos"].to_numpy().dtype
+        )
+    return data.with_frame(snps)
+
+
+def _get_non_par_snps(
+    data: SNPData, chrom: str, *, heterozygous: bool = True
+) -> pd.Index:
+    regions = PAR_REGIONS.get(data.build)
+    if regions is None:
+        # The legacy cleanup accessed the chrom column of an empty PAR table.
+        raise AttributeError(
+            "'DataFrame' object has no attribute 'chrom'",
+            name="chrom",
+            obj=pd.DataFrame(),
+        )
+    chrom_regions = regions[chrom]
+    _, par1_stop = chrom_regions["PAR1"]
+    par2_start, _ = chrom_regions["PAR2"]
+    calls = data.heterozygous(chrom) if heterozygous else data.homozygous(chrom)
+    return calls.loc[(calls.pos > par1_stop) & (calls.pos < par2_start)].index

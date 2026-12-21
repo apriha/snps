@@ -118,6 +118,20 @@ def test_grch38_y_par2_includes_its_first_base() -> None:
     assert sample.build_detected
 
 
+def test_grch38_y_par2_includes_its_last_base() -> None:
+    resources = RecordingResources(
+        rs101=_snapshot(_placement("NC_000024.10", "GRCh38.p14", 57217414)),
+        rs102=_snapshot(_placement("NC_000024.10", "GRCh38.p14", 57217415)),
+    )
+    sample = _read(b"rs101,PAR,57217415,AG\nrs102,PAR,57217416,AA\n", resources)
+
+    # The last base of Y PAR2 maps to X 155701383 + (57217415 - 56887903) = 156030895.
+    assert _rows(sample) == [
+        ("rs101", "X", 156030895, "AG"),
+        ("rs102", "PAR", 57217416, "AA"),
+    ]
+
+
 def test_ambiguous_build_leaves_par_unassigned() -> None:
     snapshot = _snapshot(
         _placement("NC_000023.10", "GRCh37.p13", 304102),
@@ -263,3 +277,20 @@ def test_par_lookups_skip_ids_removed_by_deduplication() -> None:
 
     # Deduplication leaves no PAR row for rs91, so only rs92 needs a lookup.
     assert resources.lookups == ["rs92"]
+
+
+def test_assigned_non_par_x_call_is_removed_using_original_x_evidence() -> None:
+    sample = SNPs(
+        b"rsid,chromosome,position,genotype\n"
+        b"rs1,X,7500000,TT\n"
+        b"rs113378274,PAR,91941056,AG\n",
+        assign_par_snps=True,
+        resources=FakeResources(),
+    )
+
+    assert sample.build == 37
+    assert sample.build_detected
+    assert _rows(sample) == [("rs1", "X", 7500000, "T")]
+    assert list(sample.discrepant_XY.itertuples(name=None)) == [
+        ("rs113378274", "X", 91941056, "AG"),
+    ]

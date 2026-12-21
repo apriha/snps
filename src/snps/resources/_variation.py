@@ -6,7 +6,7 @@ import logging
 import re
 from collections.abc import Mapping
 
-from snps.build_constants import BUILD_ASSEMBLY_MAP
+from snps.constants import BUILD_ASSEMBLY_MAP
 from snps.exceptions import ResourceError
 from snps.resources._rest import RestClient
 

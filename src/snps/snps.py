@@ -38,9 +38,7 @@ def _warn_mixed_builds(votes):
 
 
 def _legacy_report(report):
-    if report.empty:
-        report.index = report.index.astype(object)
-    return report
+    return get_empty_snps_dataframe() if report.empty else report
 
 
 class SNPs:
@@ -147,6 +145,7 @@ class SNPs:
                 logger.warning("no SNPs loaded...")
             steps = cleaning_steps(
                 deduplicate=deduplicate,
+                _legacy_duplicates=True,
                 par_rsids=par_lookup_order(self._data) if assign_par_snps else None,
                 sex_chrom=(
                     "X"

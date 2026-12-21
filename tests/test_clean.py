@@ -5,18 +5,18 @@ import pandas as pd
 import pytest
 
 from snps.data import SNPData, get_empty_snps_dataframe
-from snps.ops.clean import CleanStepResult, clean
+from snps.ops.clean import CleanStepResult, clean, cleaning_steps, deduplicate_rsids
 from snps.results import CleanResult
 from snps.testing import create_snp_df
 
 
 def test_clean_returns_sorted_calls_and_original_removed_rows() -> None:
     frame = create_snp_df(
-        ["rs1,rs5", "rs3", "rs2", "rs1"],
-        ["2", "MT", "MT", "1"],
-        [200, 300, 100, 100],
-        ["AG", "TC", "TT", "AA"],
-    ).assign(phased=[False, True, False, True])
+        ["rs3", "rs2", "rs1,rs5", "rs1"],
+        ["MT", "MT", "1", "1"],
+        [300, 100, 100, 100],
+        ["TC", "TT", "AG", "GA"],
+    ).assign(phased=[True, False, False, True])
     data = SNPData(frame, build_original=38, source=("synthetic",))
     before = frame.copy()
 
@@ -28,17 +28,144 @@ def test_clean_returns_sorted_calls_and_original_removed_rows() -> None:
     assert result.data.build_original == data.build_original == 38
     assert result.data.source == data.source == ("synthetic",)
     assert list(result.data.frame.itertuples(name=None)) == [
-        ("rs1", "1", 100, "AA"),
+        ("rs1", "1", 100, "GA"),
         ("rs2", "MT", 100, "T"),
     ]
     assert list(result.data.phased.items()) == [("rs1", True), ("rs2", False)]
-    assert list(result.duplicate.itertuples(name=None)) == [("rs1", "2", 200, "AG")]
+    assert list(result.duplicate.itertuples(name=None)) == [("rs1", "1", 100, "AG")]
     assert list(result.heterozygous_mt.itertuples(name=None)) == [
         ("rs3", "MT", 300, "TC"),
     ]
     expected_empty = get_empty_snps_dataframe()
     expected_empty.index = expected_empty.index.astype("str")
     pd.testing.assert_frame_equal(result.discrepant_xy, expected_empty)
+
+
+def test_interleaved_duplicates_keep_group_order_and_matching_phase_sets() -> None:
+    frame = create_snp_df(
+        ["rs3", "rs1", "rs4", "rs2", "rs3", "rs2", "rs1"],
+        ["1"] * 7,
+        [30, 10, 40, 20, 30, 20, 10],
+        ["AG", "GA", "TT", "TC", "AG", "CT", "TT"],
+    ).assign(
+        phased=[False, True, True, True, True, True, False],
+        phase_set=pd.array([None, 1, 2, 3, 4, 5, None], dtype="Int64"),
+    )
+    frame.index = frame.index.astype("str")
+    data = SNPData(frame)
+    result = deduplicate_rsids(data, None)
+
+    expected = frame.iloc[[4, 1, 2, 5]].copy()
+    expected.loc["rs1", "genotype"] = None
+    expected.loc[["rs1", "rs2"], "phased"] = False
+    expected.loc[["rs1", "rs2"], "phase_set"] = pd.NA
+    expected["genotype_conflicted"] = [False, True, False, False]
+    pd.testing.assert_frame_equal(result.data._frame, expected)
+    pd.testing.assert_frame_equal(
+        result.reports["duplicate"], data.frame.iloc[[0, 1, 3, 6]]
+    )
+
+
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        (["ID", "DI"], "DI"),
+        (["A", "AA"], None),
+        (["AN", "NA"], None),
+        (["ACT", "TCA"], None),
+        (["ACT", "ACT"], "ACT"),
+    ],
+)
+def test_allele_counts_and_opaque_calls(calls: list[str], expected: str | None) -> None:
+    frame = create_snp_df(["rs1"] * 2, ["1"] * 2, [10] * 2, calls)
+    result = deduplicate_rsids(SNPData(frame.astype({"genotype": "string"})), None)
+
+    assert result.data._genotype_conflicted.tolist() == [expected is None]
+    pd.testing.assert_series_equal(
+        result.data.frame["genotype"],
+        pd.Series([expected], index=frame.index[:1], name="genotype", dtype="string"),
+    )
+
+
+def test_missing_call_still_has_coordinates() -> None:
+    frame = create_snp_df(["rs2", "rs2"], ["1", "1"], [10, 11], ["AG", "AG"])
+    frame.index = frame.index.astype("str")
+    frame.loc[frame["pos"] == 11, "genotype"] = None
+    data = SNPData(frame)
+
+    with pytest.raises(ValueError, match="rs2"):
+        clean(data)
+    skipped = clean(data, steps=cleaning_steps(deduplicate=False))
+    pd.testing.assert_frame_equal(skipped.data.frame, frame)
+
+
+@pytest.mark.parametrize("categorical", [False, True])
+def test_duplicate_report_keeps_input_order_and_dtypes_before_sorting(
+    categorical: bool,
+) -> None:
+    dtype = pd.CategoricalDtype(ordered=True) if categorical else "string"
+    frame = create_snp_df(
+        ["rs2", "rs1", "rs2", "rs1"],
+        ["2", "1", "2", "1"],
+        [20, 10, 20, 10],
+        ["GA", "CC", "TT", "GG"],
+    ).astype({"chrom": dtype, "genotype": dtype})
+    frame.index = frame.index.astype("str")
+
+    result = clean(SNPData(frame))
+    pd.testing.assert_frame_equal(result.duplicate, frame)
+    assert result.data.frame.index.tolist() == ["rs1", "rs2"]
+    assert result.data._genotype_conflicted.tolist() == [True, True]
+
+    empty = result.duplicate.iloc[:0]
+    for steps in ((), cleaning_steps(deduplicate=False)):
+        skipped = clean(SNPData(frame), steps=steps)
+        pd.testing.assert_frame_equal(skipped.duplicate, empty)
+
+    for source in (empty, frame.iloc[:2]):
+        result = clean(SNPData(source))
+        pd.testing.assert_frame_equal(result.duplicate, empty)
+        assert "genotype_conflicted" not in result.data._frame
+        assert result.data._genotype_conflicted.tolist() == [False] * len(source)
+
+
+@pytest.mark.parametrize("categorical", [False, True])
+def test_conflict_flags_are_detached_and_dropped_after_filtering(
+    categorical: bool,
+) -> None:
+    frame = create_snp_df(["rs1", "rs2"], ["1", "1"], [10, 11], ["AG", "TT"])
+    frame.at["rs1", "genotype"] = None
+    if categorical:
+        frame.index = pd.CategoricalIndex(frame.index)
+    flags = np.array([True, False])
+    frame["genotype_conflicted"] = pd.Series(flags, index=frame.index, copy=False)
+    data = SNPData(frame)
+    flags[0] = False
+    assert not frame["genotype_conflicted"].iloc[0]
+    assert data._genotype_conflicted.tolist() == [True, False]
+
+    filtered = data.with_frame(data._frame.iloc[1:])
+    assert "genotype_conflicted" not in filtered._frame
+    for source, expected, ids in (
+        (data, [True, False], ["rs1", "rs2"]),
+        (filtered, [False], ["rs2"]),
+    ):
+        mask = source._genotype_conflicted
+        mask.array[0] = not expected[0]
+        values = source._genotype_conflicted.to_numpy(copy=False)
+        values.setflags(write=True)
+        values[-1] = True
+        index = mask.index
+        labels = index.categories if isinstance(index, pd.CategoricalIndex) else index
+        names = labels.to_numpy(copy=False)
+        names.setflags(write=True)
+        names[0] = "other"
+
+        assert source._genotype_conflicted.tolist() == expected
+        original = source.frame.index
+        assert original.tolist() == ids
+        if isinstance(original, pd.CategoricalIndex):
+            assert original.categories.tolist() == ["rs1", "rs2"]
 
 
 def test_reports_own_input_buffers_and_isolate_views() -> None:
@@ -100,8 +227,8 @@ def test_empty_clean_reports_match_populated_report_schema() -> None:
         create_snp_df(
             ["rs1", "rs1", "rs2", "rs3"],
             ["X", "X", "Y", "MT"],
-            [7500000, 7500001, 7000000, 100],
-            ["TT", "AA", "AG", "AG"],
+            [7500000, 7500000, 7000000, 100],
+            ["TT", "TT", "AG", "AG"],
         )
     )
     populated = clean(data)

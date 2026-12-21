@@ -6,19 +6,14 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from snps.data import SNPData
+from snps.data import SNPData, _copy_index
 
 
 def _copy_report(frame: pd.DataFrame) -> pd.DataFrame:
     """Copy report buffers, including category labels, and use a string rsID index."""
     owned = frame.copy()
     owned.index = frame.index.astype("str").copy(deep=True)
-    columns = frame.columns.copy(deep=True)
-    if isinstance(columns, pd.CategoricalIndex):
-        columns = columns.set_categories(
-            columns.categories.copy(deep=True), rename=True
-        )
-    owned.columns = columns
+    owned.columns = _copy_index(frame.columns)
     for column, dtype in owned.dtypes.items():
         if isinstance(dtype, pd.CategoricalDtype):
             categorical = owned[column].cat

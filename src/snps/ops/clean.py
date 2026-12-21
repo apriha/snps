@@ -62,7 +62,103 @@ def sort(data: SNPData, resources: ResourceProvider | None) -> CleanStepResult:
     return CleanStepResult(data.sort(), {})
 
 
+def _allele_key(genotype: str) -> str:
+    if re.fullmatch("[ACGTID]{2}", genotype):
+        return min(genotype, genotype[::-1])
+    return genotype
+
+
+def _representative(
+    rows: Sequence[int], genotypes: list[str | None], phased: list[bool]
+) -> tuple[int | None, bool]:
+    """Return the representative row and phase, or no row for a conflict."""
+    calls = [(gt, i) for i in rows if (gt := genotypes[i]) is not None]
+    if not calls:
+        return rows[0], False
+    if len({_allele_key(gt) for gt, _ in calls}) > 1:
+        return None, False
+    ordered = [i for _, i in calls if phased[i]]
+    if len({genotypes[i] for i in ordered}) == 1:
+        return ordered[0], True
+    return min(calls)[1], False
+
+
 def deduplicate_rsids(
+    data: SNPData, resources: ResourceProvider | None
+) -> CleanStepResult:
+    """Keep one row per rsID and report duplicates in input order.
+
+    Ignore missing calls. Calls with the same alleles agree in either order.
+    Keep phase only when the phased calls agree on allele order.
+
+    If calls conflict, leave the genotype missing, flag the conflict and
+    include all original rows in the duplicate report.
+
+    Raises
+    ------
+    ValueError
+        If the same rsID occurs at different coordinates.
+    """
+    frame = data._frame
+    if frame.index.is_unique:
+        return CleanStepResult(data, {"duplicate": data.frame.iloc[:0]})
+
+    repeated = frame.index.duplicated(keep=False)
+    positions = np.flatnonzero(repeated)
+    observations = frame.iloc[positions]
+    chrom = observations["chrom"].tolist()
+    pos = observations["pos"].tolist()
+    genotypes = [None if pd.isna(gt) else gt for gt in observations["genotype"]]
+    phased = observations["phased"].tolist()
+    prior = (
+        observations["genotype_conflicted"].to_numpy()
+        if "genotype_conflicted" in frame
+        else None
+    )
+
+    groups: dict[str, list[int]] = defaultdict(list)
+    for i, rsid in enumerate(observations.index):
+        groups[rsid].append(i)
+
+    keep = ~repeated
+    report = np.ones(len(observations), dtype=bool)
+    representatives = []
+    phases = []
+    conflicts = []
+    for rsid, rows in groups.items():
+        if len({(chrom[i], pos[i]) for i in rows}) > 1:
+            raise ValueError(f"Conflicting chromosome or position for {rsid}")
+        keep[positions[rows[0]]] = True
+        if prior is not None and prior[rows].any():
+            representative, phase = None, False
+        else:
+            representative, phase = _representative(rows, genotypes, phased)
+        if representative is not None:
+            report[representative] = False
+        representatives.append(rows[0] if representative is None else representative)
+        phases.append(phase)
+        conflicts.append(representative is None)
+
+    # Put each representative at its group's first occurrence, even for interleaved IDs.
+    selected = np.flatnonzero(keep)
+    resolved = repeated[selected]
+    selected[resolved] = positions[representatives]
+    cleaned = frame.iloc[selected]
+    cleaned.loc[resolved, "phased"] = phases
+    if "phase_set" in cleaned:
+        cleaned.loc[resolved & ~cleaned["phased"], "phase_set"] = pd.NA
+    if any(conflicts):
+        if "genotype_conflicted" not in cleaned:
+            cleaned["genotype_conflicted"] = False
+        cleaned.loc[resolved, "genotype_conflicted"] = conflicts
+        cleaned.loc[cleaned["genotype_conflicted"] & resolved, "genotype"] = None
+
+    return CleanStepResult(
+        data.with_frame(cleaned), {"duplicate": data.frame.iloc[positions[report]]}
+    )
+
+
+def _legacy_deduplicate_rsids(
     data: SNPData, resources: ResourceProvider | None
 ) -> CleanStepResult:
     """Keep the first row per rsID and report its duplicates."""
@@ -150,15 +246,20 @@ def assign_par_and_clean_xy(
 def cleaning_steps(
     *,
     deduplicate: bool = True,
+    _legacy_duplicates: bool = False,
     par_rsids: Iterable[str] | None = None,
     sex_chrom: str | None = "X",
     clean_mt: bool = True,
     report_mixed: Callable[[Counter[int]], None] | None = None,
 ) -> tuple[CleanStep, ...]:
-    """Select cleaning steps in constructor order."""
-    steps: list[CleanStep] = [rename_rsids, sort]
-    if deduplicate:
-        steps.append(deduplicate_rsids)
+    """Select steps that sort after deduplication except in the legacy constructor."""
+    steps: list[CleanStep] = [rename_rsids]
+    if not deduplicate:
+        steps.append(sort)
+    elif _legacy_duplicates:
+        steps.extend((sort, _legacy_deduplicate_rsids))
+    else:
+        steps.extend((deduplicate_rsids, sort))
     steps.append(partial(resolve_build, report_mixed=report_mixed))
     if par_rsids is not None or sex_chrom is not None:
         steps.append(
@@ -189,13 +290,13 @@ def clean(
     resources: ResourceProvider | None = None,
 ) -> CleanResult:
     """Run the selected steps and return cleaned data and reports."""
-    reports: dict[str, pd.DataFrame] = {}
+    reports = {"duplicate": data.frame.iloc[:0]}
     if data.count:
         for step in steps:
             step_result = step(data, resources)
             data = step_result.data
             reports.update(step_result._reports)
-    for name in ("duplicate", "discrepant_xy", "heterozygous_mt"):
+    for name in ("discrepant_xy", "heterozygous_mt"):
         if name not in reports:
             reports[name] = get_empty_snps_dataframe()
     return CleanResult(

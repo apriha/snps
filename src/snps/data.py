@@ -50,6 +50,14 @@ def get_empty_snps_dataframe() -> pd.DataFrame:
     return df
 
 
+def _copy_index(index: pd.Index) -> pd.Index:
+    """Detach index buffers, including category labels."""
+    owned = index.copy(deep=True)
+    if isinstance(owned, pd.CategoricalIndex):
+        owned = owned.set_categories(owned.categories.copy(deep=True), rename=True)
+    return owned
+
+
 def _all_calls_phased(frame: pd.DataFrame) -> bool:
     """Return whether at least one genotype was called and every call is phased."""
     called = frame["genotype"].notna()
@@ -64,10 +72,9 @@ class SNPData:
     construction. Transformations (:meth:`sort`, :meth:`with_frame`) return a *new*
     ``SNPData`` rather than modifying this one.
 
-    The SNPs are held in one DataFrame, by reference and not copied, with an internal
-    boolean ``phased`` column beside the columns of :attr:`frame`. :attr:`frame` and
-    :attr:`phased` share its data; under copy-on-write, writing to them leaves the held
-    data unchanged.
+    The SNPs are held in one DataFrame with an internal boolean ``phased`` column
+    and optional genotype conflict flags. :attr:`frame` and :attr:`phased` share
+    its data under copy-on-write.
 
     Instances compare equal only if they are the same object, and the frame is
     omitted from ``repr``.
@@ -95,9 +102,17 @@ class SNPData:
     source: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        # a frame without a phased column holds unphased SNPs
-        if "phased" not in self._frame.columns:
-            object.__setattr__(self, "_frame", self._frame.assign(phased=False))
+        frame = self._frame
+        if "phased" not in frame:
+            frame = frame.assign(phased=False)
+        if "genotype_conflicted" in frame:
+            # Concatenating unflagged rows introduces missing flags.
+            flags = frame["genotype_conflicted"].to_numpy(dtype=bool, na_value=False)
+            if flags.any():
+                frame = frame.assign(genotype_conflicted=flags)
+            else:
+                frame = frame.drop(columns="genotype_conflicted")
+        object.__setattr__(self, "_frame", frame)
 
     # -- frame and phased -----------------------------------------------------
 
@@ -124,6 +139,18 @@ class SNPData:
             boolean, indexed like :attr:`frame`
         """
         return self._frame["phased"]
+
+    @property
+    def _genotype_conflicted(self) -> pd.Series[bool]:
+        """Return detached flags that are True for genotype conflicts."""
+        flags = (
+            self._frame["genotype_conflicted"].to_numpy()
+            if "genotype_conflicted" in self._frame
+            else False
+        )
+        return pd.Series(
+            flags, index=_copy_index(self._frame.index), dtype=bool, copy=True
+        )
 
     # -- transformations (return a new SNPData) -------------------------------
 

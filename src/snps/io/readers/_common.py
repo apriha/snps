@@ -7,7 +7,7 @@ from typing import IO
 import numpy as np
 import pandas as pd
 
-from snps.build_constants import CHROM_SIZES
+from snps.constants import CHROM_SIZES
 from snps.io.readers._registry import Header
 
 _MAX_POSITION = np.iinfo(np.uint32).max

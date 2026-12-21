@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from snps import SNPs
-from snps.build_constants import BUILD_MARKER_SNPS
+from snps.constants import BUILD_MARKER_SNPS
 from snps.io.generator import SyntheticSNPGenerator
 from tests import BaseSNPsTestCase
 

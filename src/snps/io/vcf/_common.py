@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from snps.build_constants import CHROM_SIZES
+from snps.constants import CHROM_SIZES
 from snps.exceptions import ParseError
 
 if TYPE_CHECKING:

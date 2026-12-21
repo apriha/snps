@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass, field, replace
 
 import pandas as pd
 from pandas.api.types import CategoricalDtype
 
-from snps.build_constants import BUILD_MARKER_SNPS
 from snps.constants import NORMALIZED_DTYPES
 
 _NUMBER_OR_TEXT = re.compile("([0-9]+)|([^0-9]+)")
@@ -358,7 +356,7 @@ class SNPData:
 
         return df.loc[df.genotype.notnull()]
 
-    # -- sex / build detection ------------------------------------------------
+    # -- sex detection --------------------------------------------------------
 
     def determine_sex(
         self,
@@ -410,18 +408,3 @@ class SNPData:
                 return "Female"
         else:
             return ""
-
-    def _build_votes(self) -> Counter[int]:
-        # Tally the build matched by each marker SNP present, in marker order; see
-        # SNPs.detect_build for the marker SNPs and references
-        votes: Counter[int] = Counter()
-        for rsid, marker_data in BUILD_MARKER_SNPS.items():
-            if rsid in self._frame.index:
-                # rsids repeat if not deduplicated; use the first row, which
-                # deduplication keeps
-                pos = self._frame.loc[[rsid], "pos"].iloc[0]
-                for build in (37, 38, 36):  # Check most common builds first
-                    if marker_data[build] == pos:
-                        votes[build] += 1
-                        break
-        return votes

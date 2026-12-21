@@ -3,25 +3,44 @@
 import copy
 import logging
 import os
-import re
 import warnings
-from collections import defaultdict
 from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 
+from snps.constants import PAR_REGIONS
 from snps.data import SNPData, _all_calls_phased
 from snps.exceptions import UnsupportedFormatError
 from snps.io import Reader, Writer, get_empty_snps_dataframe
 from snps.io.readers import _read_file
 from snps.io.readers._source import can_read
+from snps.ops.build import detect_build
+from snps.ops.clean import (
+    _deduplicate_xy,
+    assign_par,
+    clean,
+    cleaning_steps,
+    par_lookup_order,
+)
 from snps.resources import Resources
 from snps.resources._provider import default_provider
-from snps.resources._variation import _par_placements
 from snps.utils import Parallelizer
 
 logger = logging.getLogger(__name__)
+
+
+def _warn_mixed_builds(votes):
+    logger.warning(
+        f"Build marker SNPs match different builds {dict(votes)}; "
+        "using the build matched by the most markers"
+    )
+
+
+def _legacy_report(report):
+    if report.empty:
+        report.index = report.index.astype(object)
+    return report
 
 
 class SNPs:
@@ -80,9 +99,6 @@ class SNPs:
         self._only_detect_source = only_detect_source
         self._unannotated_vcf = False
         self._data = SNPData()
-        self._duplicate = get_empty_snps_dataframe()
-        self._discrepant_XY = get_empty_snps_dataframe()
-        self._heterozygous_MT = get_empty_snps_dataframe()
         self._discrepant_vcf_position = get_empty_snps_dataframe()
         self._low_quality = get_empty_snps_dataframe().index
         self._discrepant_merge_positions = pd.DataFrame()
@@ -127,56 +143,28 @@ class SNPs:
                 except UnsupportedFormatError:
                     self._data = SNPData()
 
-            # Replace multiple rsids separated by commas in index with the first rsid. E.g. rs1,rs2 -> rs1
-            multi_rsids = {
-                multi_rsid: multi_rsid.split(",")[0]
-                for multi_rsid in list(
-                    filter(lambda x: len(x.split(",")) > 1, self._snps.index)
-                )
-            }
-            self._snps = self._snps.rename(index=multi_rsids)
-
-            if not self._snps.empty:
-                if assign_par_snps:
-                    par_rsids = self._snps.index[self._snps["chrom"] == "PAR"].unique()
-                self.sort()
-
-                if deduplicate:
-                    self._deduplicate_rsids()
-
-                # use build detected from `read` method or comments, if any
-                # otherwise use SNP positions to detect build
-                if not self._data.build_detected:
-                    build = self.detect_build()
-
-                    if not build:
-                        # assume Build 37 / GRCh37 if not detected
-                        self._data = replace(self._data, build=37, build_detected=False)
-                    else:
-                        self._data = replace(
-                            self._data, build=build, build_detected=True
-                        )
-
-                # Assigned PAR rows must not affect the XY cleanup decision.
-                clean_XY = False
-                if deduplicate_XY_chrom:
-                    chrom = (
-                        "X" if deduplicate_XY_chrom is True else deduplicate_XY_chrom
-                    )
-                    clean_XY = self.determine_sex(chrom=chrom) == "Male"
-
-                if assign_par_snps:
-                    self._assign_par_snps(par_rsids)
-                    self.sort()
-
-                if clean_XY:
-                    self._deduplicate_XY_chrom()
-
-                if deduplicate_MT_chrom:
-                    self._deduplicate_MT_chrom()
-
-            else:
+            if self._snps.empty:
                 logger.warning("no SNPs loaded...")
+            steps = cleaning_steps(
+                deduplicate=deduplicate,
+                par_rsids=par_lookup_order(self._data) if assign_par_snps else None,
+                sex_chrom=(
+                    "X"
+                    if deduplicate_XY_chrom is True
+                    else deduplicate_XY_chrom or None
+                ),
+                clean_mt=deduplicate_MT_chrom,
+                report_mixed=_warn_mixed_builds,
+            )
+            result = clean(self._data, steps=steps, resources=self._resources)
+            self._data = result.data
+            self._duplicate = _legacy_report(result.duplicate)
+            self._discrepant_XY = _legacy_report(result.discrepant_xy)
+            self._heterozygous_MT = _legacy_report(result.heterozygous_mt)
+        else:
+            self._duplicate = get_empty_snps_dataframe()
+            self._discrepant_XY = get_empty_snps_dataframe()
+            self._heterozygous_MT = get_empty_snps_dataframe()
 
     def __len__(self):
         return self.count
@@ -842,112 +830,7 @@ class SNPs:
         return self._data._filter(chrom)
 
     def _assign_par_snps(self, par_rsids):
-        """Match PAR rows to RefSNP placements by build and position.
-
-        References
-        -----
-        1. National Center for Biotechnology Information, Variation Services, RefSNP,
-           https://api.ncbi.nlm.nih.gov/variation/v0/
-        2. Yates et. al. (doi:10.1093/bioinformatics/btu613),
-           `<http://europepmc.org/search/?query=DOI:10.1093/bioinformatics/btu613>`_
-        3. Zerbino et. al. (doi.org/10.1093/nar/gkx1098), https://doi.org/10.1093/nar/gkx1098
-        4. Sherry ST, Ward MH, Kholodov M, Baker J, Phan L, Smigielski EM, Sirotkin K.
-           dbSNP: the NCBI database of genetic variation. Nucleic Acids Res. 2001 Jan 1;
-           29(1):308-11.
-        5. Database of Single Nucleotide Polymorphisms (dbSNP). Bethesda (MD): National Center
-           for Biotechnology Information, National Library of Medicine. dbSNP accession:
-           rs28736870, rs113313554, and rs758419898 (dbSNP Build ID: 151). Available from:
-           http://www.ncbi.nlm.nih.gov/SNP/
-        """
-        snps = self._snps
-        rows = np.flatnonzero((snps["chrom"] == "PAR").to_numpy())
-        positions_by_rsid = defaultdict(list)
-        for row, rsid, position in zip(
-            rows, snps.index[rows], snps["pos"].iloc[rows], strict=True
-        ):
-            if re.fullmatch(r"rs[0-9]+", rsid):
-                positions_by_rsid[rsid].append((row, position))
-
-        matching_rows = []
-        possible_builds = None
-        detected = self._data.build_detected
-        build = self.build
-        regions_by_build = {}
-        for rsid in par_rsids:
-            positions = positions_by_rsid.get(rsid)
-            if positions is None:
-                continue
-            snapshot = self._resources.get_par_lookup(rsid)
-            if snapshot is None:
-                continue
-
-            candidates = defaultdict(lambda: defaultdict(set))
-            observed = {position for _, position in positions}
-            for placement_build, chrom, position in _par_placements(snapshot, rsid):
-                if position not in observed or (detected and placement_build != build):
-                    continue
-                if chrom == "X":
-                    candidates[position][placement_build].add(position)
-                    continue
-
-                if placement_build not in regions_by_build:
-                    regions_by_build[placement_build] = self._par_y_intervals(
-                        placement_build
-                    )
-                for x_start, y_start, y_stop in regions_by_build[placement_build]:
-                    if y_start <= position <= y_stop:
-                        candidates[position][placement_build].add(
-                            x_start + (position - y_start)
-                        )
-
-            for row, position in positions:
-                if position in candidates:
-                    matches = candidates[position]
-                    matching_rows.append((row, matches))
-                    if possible_builds is None:
-                        possible_builds = set(matches)
-                    else:
-                        possible_builds.intersection_update(matches)
-
-        if not detected:
-            if possible_builds is None or len(possible_builds) != 1:
-                return
-            build = possible_builds.pop()
-            self._data = replace(self._data, build=build, build_detected=True)
-
-        assigned_rows = []
-        x_positions = []
-        for row, matches in matching_rows:
-            answers = matches.get(build, ())
-            if len(answers) == 1:
-                assigned_rows.append(row)
-                x_positions.append(next(iter(answers)))
-
-        if assigned_rows:
-            chrom = snps["chrom"]
-            if (
-                isinstance(chrom.dtype, pd.CategoricalDtype)
-                and "X" not in chrom.cat.categories
-            ):
-                snps["chrom"] = chrom.cat.add_categories("X")
-            snps.iloc[assigned_rows, snps.columns.get_loc("chrom")] = "X"
-            snps.iloc[assigned_rows, snps.columns.get_loc("pos")] = np.asarray(
-                x_positions, dtype=snps["pos"].dtype
-            )
-
-    def _par_y_intervals(self, build):
-        """Return X starts paired with inclusive Y intervals by PAR region."""
-        regions = self.get_par_regions(build).set_index("region")
-        x_starts = regions.loc[regions["chrom"] == "X", "start"]
-        y_regions = regions.loc[regions["chrom"] == "Y"]
-        return list(
-            zip(
-                x_starts.reindex(y_regions.index),
-                y_regions["start"],
-                y_regions["stop"],
-                strict=True,
-            )
-        )
+        self._data = assign_par(self._data, par_rsids, self._resources)
 
     def detect_build(self):
         """Detect the genome build from build marker positions.
@@ -971,20 +854,7 @@ class SNPs:
            dbSNP: the NCBI database of genetic variation. Nucleic Acids Res. 2001
            Jan 1;29(1):308-11.
         """
-        # Tally the build matched by each marker SNP, so that a single marker with an
-        # unexpected position doesn't determine the build
-        votes = self._data._build_votes()
-
-        if not votes:
-            return 0
-
-        if len(votes) > 1:
-            logger.warning(
-                f"Build marker SNPs match different builds {dict(votes)}; "
-                "using the build matched by the most markers"
-            )
-
-        return votes.most_common(1)[0][0]
+        return detect_build(self._data, report_mixed=_warn_mixed_builds)
 
     def get_count(self, chrom=""):
         """Count of SNPs.
@@ -1028,87 +898,10 @@ class SNPs:
             chrom=chrom,
         )
 
-    def _get_non_par_start_stop(self, chrom):
-        # get non-PAR start / stop positions for chrom
-        pr = self.get_par_regions(self.build)
-        np_start = pr.loc[(pr.chrom == chrom) & (pr.region == "PAR1")].stop.values[0]
-        np_stop = pr.loc[(pr.chrom == chrom) & (pr.region == "PAR2")].start.values[0]
-        return np_start, np_stop
-
-    def _get_non_par_snps(self, chrom, heterozygous=True):
-        np_start, np_stop = self._get_non_par_start_stop(chrom)
-        df = self._filter(chrom)
-
-        if heterozygous:
-            # get heterozygous SNPs in the non-PAR region (i.e., discrepant XY SNPs)
-            return df.loc[
-                (df.genotype.notnull())
-                & (df.genotype.str.len() == 2)
-                & (df.genotype.str[0] != df.genotype.str[1])
-                & (df.pos > np_start)
-                & (df.pos < np_stop)
-            ].index
-        else:
-            # get homozygous SNPs in the non-PAR region
-            return df.loc[
-                (df.genotype.notnull())
-                & (df.genotype.str.len() == 2)
-                & (df.genotype.str[0] == df.genotype.str[1])
-                & (df.pos > np_start)
-                & (df.pos < np_stop)
-            ].index
-
-    def _deduplicate_rsids(self):
-        snps = self._snps
-        # Keep first duplicate rsid.
-        duplicate_rsids = snps.index.duplicated(keep="first")
-        # save duplicate SNPs
-        self._duplicate = pd.concat([self._duplicate, self.snps.loc[duplicate_rsids]])
-        # deduplicate
-        self._snps = snps.loc[~duplicate_rsids]
-
-    def _deduplicate_alleles(self, rsids):
-        # remove duplicate allele
-        snps = self._snps
-        snps.loc[rsids, "genotype"] = snps.loc[rsids, "genotype"].apply(lambda x: x[0])
-
-    def _deduplicate_sex_chrom(self, chrom):
-        """Deduplicate a chromosome in the non-PAR region."""
-
-        discrepant_XY_snps = self._get_non_par_snps(chrom)
-
-        # save discrepant XY SNPs
-        self._discrepant_XY = pd.concat(
-            [self._discrepant_XY, self.snps.loc[discrepant_XY_snps]]
-        )
-
-        # drop discrepant XY SNPs since it's ambiguous for which allele to deduplicate
-        self._snps = self._snps.drop(discrepant_XY_snps)
-
-        # get remaining non-PAR SNPs with two alleles
-        non_par_snps = self._get_non_par_snps(chrom, heterozygous=False)
-
-        self._deduplicate_alleles(non_par_snps)
-
     def _deduplicate_XY_chrom(self):
-        """Fix chromosome issue where some data providers duplicate male X and Y chromosomes"""
-        self._deduplicate_sex_chrom("X")
-        self._deduplicate_sex_chrom("Y")
-
-    def _deduplicate_MT_chrom(self):
-        """Deduplicate MT chromosome."""
-        snps = self.snps
-        heterozygous_MT_snps = snps.loc[self.heterozygous("MT").index].index
-
-        # save heterozygous MT SNPs
-        self._heterozygous_MT = pd.concat(
-            [self._heterozygous_MT, snps.loc[heterozygous_MT_snps]]
+        self._data, self._discrepant_XY = _deduplicate_xy(
+            self._data, self._discrepant_XY
         )
-
-        # drop heterozygous MT SNPs since it's ambiguous for which allele to deduplicate
-        self._snps = self._snps.drop(heterozygous_MT_snps)
-
-        self._deduplicate_alleles(self.homozygous("MT").index)
 
     @staticmethod
     def get_par_regions(build):
@@ -1122,47 +915,20 @@ class SNPs:
         Returns
         -------
         pandas.DataFrame
-            PAR regions for the given build
-
-        References
-        ----------
-        1. Genome Reference Consortium, https://www.ncbi.nlm.nih.gov/grc/human
-        2. Yates et. al. (doi:10.1093/bioinformatics/btu613),
-           `<http://europepmc.org/search/?query=DOI:10.1093/bioinformatics/btu613>`_
-        3. Zerbino et. al. (doi.org/10.1093/nar/gkx1098), https://doi.org/10.1093/nar/gkx1098
+            One-based, inclusive PAR regions for the given build. An unsupported
+            build returns an empty DataFrame.
         """
-        if build == 37:
-            return pd.DataFrame(
-                {
-                    "region": ["PAR1", "PAR2", "PAR1", "PAR2"],
-                    "chrom": ["X", "X", "Y", "Y"],
-                    "start": [60001, 154931044, 10001, 59034050],
-                    "stop": [2699520, 155260560, 2649520, 59363566],
-                },
-                columns=["region", "chrom", "start", "stop"],
-            )
-        elif build == 38:
-            return pd.DataFrame(
-                {
-                    "region": ["PAR1", "PAR2", "PAR1", "PAR2"],
-                    "chrom": ["X", "X", "Y", "Y"],
-                    "start": [10001, 155701383, 10001, 56887903],
-                    "stop": [2781479, 156030895, 2781479, 57217415],
-                },
-                columns=["region", "chrom", "start", "stop"],
-            )
-        elif build == 36:
-            return pd.DataFrame(
-                {
-                    "region": ["PAR1", "PAR2", "PAR1", "PAR2"],
-                    "chrom": ["X", "X", "Y", "Y"],
-                    "start": [1, 154584238, 1, 57443438],
-                    "stop": [2709520, 154913754, 2709520, 57772954],
-                },
-                columns=["region", "chrom", "start", "stop"],
-            )
-        else:
-            return pd.DataFrame()
+        for region_build, regions in PAR_REGIONS.items():
+            if build == region_build:
+                return pd.DataFrame(
+                    [
+                        (region, chrom, start, stop)
+                        for chrom, chrom_regions in regions.items()
+                        for region, (start, stop) in chrom_regions.items()
+                    ],
+                    columns=["region", "chrom", "start", "stop"],
+                )
+        return pd.DataFrame()
 
     def sort(self):
         """Sort SNPs based on ordered chromosome list and position."""

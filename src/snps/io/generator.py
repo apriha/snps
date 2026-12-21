@@ -15,8 +15,12 @@ from atomicwrites import atomic_write
 from numpy.typing import NDArray
 from pandas.api.types import CategoricalDtype
 
-from snps.build_constants import BUILD_MARKER_SNPS, CHROM_SIZES, VALID_BUILDS
-from snps.constants import REFERENCE_SEQUENCE_CHROMS
+from snps.constants import (
+    BUILD_MARKER_SNPS,
+    CHROM_SIZES,
+    REFERENCE_SEQUENCE_CHROMS,
+    VALID_BUILDS,
+)
 from snps.data import get_empty_snps_dataframe
 
 logger = logging.getLogger(__name__)

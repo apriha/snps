@@ -41,6 +41,51 @@ def test_single_build_marker(rsid, chromosome, position, genotype, expected_buil
     assert snps.build_detected is True
 
 
+@pytest.mark.parametrize(
+    "extra_rows, stored_build, inferred, summary",
+    [
+        (b"", 37, 0, "(GRCh37: 1, GRCh38: 1). Unable to determine the genome build."),
+        (
+            b"rs964481,X,27656823,AG\n",
+            37,
+            37,
+            "(GRCh37: 2, GRCh38: 1). Inferred GRCh37.",
+        ),
+        (
+            b"rs964481,X,27566744,AG\nrs11928389,3,50889578,CC\n",
+            38,
+            38,
+            "(NCBI36: 1, GRCh37: 1, GRCh38: 2). Inferred GRCh38.",
+        ),
+    ],
+    ids=["tie", "majority", "plurality"],
+)
+def test_build_detected_markers_disagree(
+    extra_rows: bytes,
+    stored_build: int,
+    inferred: int,
+    summary: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    snps = SNPs(
+        b"rsid,chromosome,position,genotype\n"
+        b"rs3094315,1,817186,AA\n"
+        b"rs2500347,1,144938320,AC\n" + extra_rows
+    )
+    message = (
+        f"Build markers disagree {summary} "
+        "Verify the genome build before remapping or merging."
+    )
+    expected = [("snps.snps", logging.WARNING, message)]
+    assert snps.build == stored_build
+    assert snps.build_detected is (inferred != 0)
+    assert caplog.record_tuples == expected
+
+    caplog.clear()
+    assert snps.detect_build() == inferred
+    assert caplog.record_tuples == expected
+
+
 def test_par_assignment_extends_chromosome_categories():
     snps = SNPs(
         b"rsid,chromosome,position,genotype\nrs28736870,PAR,220770,AG\n",
@@ -113,34 +158,25 @@ class TestSnps(BaseSNPsTestCase):
             snps.snps, self.snps_GRCh37_PAR(), check_exact=True
         )
 
-    def test_build_detected_markers_disagree(self):
-        # the first marker found matches Build 38, but the other markers match Build 37
-        data = (
-            "rsid,chromosome,position,genotype\n"
-            "rs3094315,1,817186,AA\n"
-            "rs2500347,1,144938320,AC\n"
-            "rs964481,20,27656823,AG\n"
-        )
-        with self.assertLogs("snps.snps", level=logging.WARNING) as cm:
-            s = SNPs(data.encode())
-        self.assertEqual(s.build, 37)
-        self.assertTrue(s.build_detected)
-        self.assertIn("Build marker SNPs match different builds", cm.output[0])
-
     def test_build_detected_duplicate_marker(self):
-        # a repeated marker votes with its first row after sorting (Build 37 here),
-        # the row deduplication keeps
         data = (
-            "rsid,chromosome,position,genotype\n"
-            "rs3094315,1,817186,AG\n"
-            "rs3094315,1,752566,AA\n"
+            b"rsid,chromosome,position,genotype\n"
+            b"rs3094315,1,817186,AG\n"
+            b"rs3094315,1,752566,AA\n"
         )
         with self.assertNoLogs("snps.snps", level=logging.WARNING):
-            s = SNPs(data.encode(), deduplicate=False)
-        self.assertEqual(s.build, 37)
-        self.assertEqual(SNPs(data.encode()).build, 37)
-        self.assertTrue(s.build_detected)
-        self.assertEqual(len(s), 2)
+            raw = SNPs(data, deduplicate=False)
+            self.assertEqual(raw.detect_build(), 0)
+        self.assertEqual(raw.build, 37)
+        self.assertFalse(raw.build_detected)
+        self.assertEqual(len(raw), 2)
+
+        with self.assertNoLogs("snps.snps", level=logging.WARNING):
+            deduplicated = SNPs(data)
+            self.assertEqual(deduplicated.detect_build(), 37)
+        self.assertEqual(deduplicated.snps["pos"].tolist(), [752566])
+        self.assertEqual(deduplicated.build, 37)
+        self.assertTrue(deduplicated.build_detected)
 
     def test_build_no_snps(self):
         for snps in self.empty_snps():

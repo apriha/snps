@@ -9,7 +9,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from snps.constants import PAR_REGIONS
+from snps.constants import BUILD_ASSEMBLY_MAP, PAR_REGIONS
 from snps.data import SNPData, _all_calls_phased
 from snps.exceptions import UnsupportedFormatError
 from snps.io import Reader, Writer, get_empty_snps_dataframe
@@ -30,10 +30,22 @@ from snps.utils import Parallelizer
 logger = logging.getLogger(__name__)
 
 
-def _warn_mixed_builds(votes):
+def _warn_mixed_builds(votes, inferred):
+    counts = ", ".join(
+        f"{assembly}: {votes[build]}"
+        for build, assembly in BUILD_ASSEMBLY_MAP.items()
+        if build in votes
+    )
+    outcome = (
+        f"Inferred {BUILD_ASSEMBLY_MAP[inferred]}."
+        if inferred
+        else "Unable to determine the genome build."
+    )
     logger.warning(
-        f"Build marker SNPs match different builds {dict(votes)}; "
-        "using the build matched by the most markers"
+        "Build markers disagree (%s). %s "
+        "Verify the genome build before remapping or merging.",
+        counts,
+        outcome,
     )
 
 
@@ -832,16 +844,18 @@ class SNPs:
         self._data = assign_par(self._data, par_rsids, self._resources)
 
     def detect_build(self):
-        """Detect the genome build from build marker positions.
+        """Detect the genome build from marker chromosomes and positions.
 
-        A marker votes for the build whose reference position matches the input
-        position for that rsID.
+        Each marker rsID votes once if all its rows match the same reference
+        chromosome and position for a build. Genotypes do not affect the vote.
+        If markers support different builds, a warning reports the vote counts
+        and outcome. This method leaves the stored build and coordinates unchanged.
 
         Returns
         -------
         int
-            The build with the most votes (36, 37, or 38), or 0 if no marker matches.
-            Ties favor the build whose matching marker appears first in the table.
+            The build with the most votes (36, 37, or 38), or 0 if the lead
+            is tied or no marker votes.
 
         References
         ----------

@@ -1,6 +1,6 @@
 ![snps](https://raw.githubusercontent.com/apriha/snps/main/docs/images/snps_banner.png)
 
-[![CI](https://github.com/apriha/snps/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/apriha/snps/actions/workflows/ci.yml)
+[![CI](https://github.com/apriha/snps/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/apriha/snps/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/apriha/snps/branch/main/graph/badge.svg)](https://codecov.io/gh/apriha/snps)
 [![docs](https://readthedocs.org/projects/snps/badge/?version=stable)](https://snps.readthedocs.io/)
 [![pypi](https://img.shields.io/pypi/v/snps.svg)](https://pypi.python.org/pypi/snps)

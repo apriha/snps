@@ -8,6 +8,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: '37 4 * * 0'
   push:
@@ -23,7 +24,7 @@ permissions:
 jobs:
   enable-workflow:
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'schedule' && github.repository == 'apriha/snps') }}
+    if: github.event_name != 'schedule' || github.repository == 'apriha/snps'
     steps:
       - name: Enable workflow based on preconditions
         run: echo "Workflow enabled."
@@ -83,12 +84,10 @@ jobs:
         os: [ubuntu-latest]
         python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
         include:
-          - os: macos-latest
-            python-version: '3.14'
           - os: windows-latest
             python-version: '3.14'
 
-    steps:
+    steps: &test-steps
     - uses: actions/checkout@v7
       with:
         fetch-depth: 0
@@ -127,6 +126,16 @@ jobs:
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
 
+  test-macos:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [lint-format, build-docs]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest]
+        python-version: ['3.14']
+    steps: *test-steps
+
   # Runs the suite on the oldest versions of the dependencies that snps declares,
   # on the oldest supported Python. uv's `lowest-direct` resolution lowers only
   # snps' own requirements.
@@ -150,13 +159,8 @@ jobs:
       run: |
         pytest tests README.md
 
-  # Everyday CI runs fully offline against fixture-backed resources. The live-integration
-  # job below is the only one that contacts the real resource servers (Zenodo, S3,
-  # Ensembl, NCBI). It runs weekly and on changes to `main`.
-  #
-  # To exercise every OS x Python combination against the live servers (and the full
-  # offline suite) over time without running them all every week, this job picks one
-  # combination per ISO week; over a full rotation all combinations are covered.
+  # Weekly live integration tests rotate through all OS/Python combinations.
+  # PRs and pushes to main use Ubuntu when macOS is scheduled.
   live-matrix:
     needs: [lint-format, build-docs]
     if: ${{ github.repository == 'apriha/snps' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main')) }}
@@ -175,6 +179,9 @@ jobs:
         idx=$(( 10#$(date -u +%V) % n ))
         os="${oses[$(( idx / ${#pys[@]} ))]}"
         py="${pys[$(( idx % ${#pys[@]} ))]}"
+        if [[ "$GITHUB_EVENT_NAME" != schedule && "$os" == macos-latest ]]; then
+          os=ubuntu-latest
+        fi
         echo "Selected for this week: $os / Python $py"
         echo "os=$os" >> "$GITHUB_OUTPUT"
         echo "python-version=$py" >> "$GITHUB_OUTPUT"

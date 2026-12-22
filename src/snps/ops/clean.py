@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -15,7 +15,7 @@ import pandas as pd
 
 from snps.constants import PAR_REGIONS
 from snps.data import SNPData, get_empty_snps_dataframe
-from snps.ops.build import detect_build
+from snps.ops.build import MixedBuildReporter, detect_build
 from snps.resources._protocol import ResourceProvider
 from snps.resources._provider import default_provider
 from snps.resources._variation import _par_placements
@@ -177,7 +177,7 @@ def resolve_build(
     data: SNPData,
     resources: ResourceProvider | None,
     *,
-    report_mixed: Callable[[Counter[int]], None] | None = None,
+    report_mixed: MixedBuildReporter | None = None,
 ) -> CleanStepResult:
     """Infer an unknown build, falling back to GRCh37."""
     if not data.build_detected:
@@ -250,7 +250,7 @@ def cleaning_steps(
     par_rsids: Iterable[str] | None = None,
     sex_chrom: str | None = "X",
     clean_mt: bool = True,
-    report_mixed: Callable[[Counter[int]], None] | None = None,
+    report_mixed: MixedBuildReporter | None = None,
 ) -> tuple[CleanStep, ...]:
     """Select steps that sort after deduplication except in the legacy constructor."""
     steps: list[CleanStep] = [rename_rsids]

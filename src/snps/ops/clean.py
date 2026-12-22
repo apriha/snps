@@ -187,8 +187,17 @@ def resolve_build(
 
 
 def _deduplicate_alleles(data: SNPData, rsids: pd.Index) -> SNPData:
+    if rsids.empty:
+        return data
+
     frame = data._frame.copy(deep=False)
-    frame.loc[rsids, "genotype"] = frame.loc[rsids, "genotype"].apply(lambda x: x[0])
+    genotype = frame["genotype"]
+    alleles = [call[0] for call in genotype.loc[rsids]]
+    if isinstance(genotype.dtype, pd.CategoricalDtype):
+        missing = pd.Index(alleles).difference(genotype.cat.categories, sort=False)
+        if not missing.empty:
+            frame["genotype"] = genotype.cat.add_categories(missing)
+    frame.loc[rsids, "genotype"] = alleles
     return data.with_frame(frame)
 
 

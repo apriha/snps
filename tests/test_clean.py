@@ -41,6 +41,27 @@ def test_clean_returns_sorted_calls_and_original_removed_rows() -> None:
     pd.testing.assert_frame_equal(result.discrepant_xy, expected_empty)
 
 
+def test_clean_extends_categories_only_for_shortened_calls() -> None:
+    frame = create_snp_df(
+        ["rs1", "rs2", "rs3", "rs4"],
+        ["1", "MT", "MT", "MT"],
+        [10, 100, 200, 300],
+        ["CC", "TT", "AA", "GG"],
+    )
+    categories = ["TT", "CC", "GG", "AA"]
+    frame["genotype"] = pd.Categorical(
+        frame["genotype"], categories=categories, ordered=True
+    )
+    frame.at["rs4", "genotype"] = None
+
+    calls = clean(SNPData(frame)).data.frame["genotype"]
+
+    assert calls.iloc[:3].tolist() == ["CC", "T", "A"]
+    assert pd.isna(calls.at["rs4"])
+    assert calls.cat.categories.tolist() == [*categories, "T", "A"]
+    assert calls.cat.ordered
+
+
 def test_interleaved_duplicates_keep_group_order_and_matching_phase_sets() -> None:
     frame = create_snp_df(
         ["rs3", "rs1", "rs4", "rs2", "rs3", "rs2", "rs1"],

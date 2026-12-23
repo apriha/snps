@@ -25,6 +25,25 @@ from snps.data import get_empty_snps_dataframe
 
 logger = logging.getLogger(__name__)
 
+_DEFAULT_MISSING_RATE = 0.01
+
+
+def _sequential_rsids(index: pd.Index, *, offset: int = 0) -> pd.Index:
+    """Replace integer row numbers with rsIDs and keep build marker labels."""
+    rsids = []
+    number = offset
+    for label in index:
+        if isinstance(label, str):
+            rsids.append(label)
+            continue
+
+        number += 1
+        while (rsid := f"rs{number}") in BUILD_MARKER_SNPS:
+            number += 1
+        rsids.append(rsid)
+
+    return pd.Index(rsids, name="rsid")
+
 
 class SyntheticSNPGenerator:
     """Generate realistic synthetic genotype data.
@@ -59,33 +78,55 @@ class SyntheticSNPGenerator:
         self,
         num_snps: int = 10000,
         chromosomes: list[str] | None = None,
-        missing_rate: float = 0.01,
+        missing_rate: float = _DEFAULT_MISSING_RATE,
         inject_build_markers: bool = True,
     ) -> pd.DataFrame:
         """Generate a DataFrame of synthetic SNPs.
 
+        Sequential rsIDs skip all build markers, even when markers are omitted.
+
         Parameters
         ----------
         num_snps : int
-            Approximate number of SNPs to generate
+            Approximate number of SNPs before adding build markers.
         chromosomes : list of str, optional
-            Chromosomes to include (default: all autosomes plus X, Y, MT)
+            Chromosomes to include. None selects all reference chromosomes.
         missing_rate : float
-            Proportion of SNPs with missing genotypes (default: 0.01)
+            Proportion of generated genotypes to mark as missing.
         inject_build_markers : bool
-            Inject known marker SNPs for build detection (default: True)
+            Add build markers on the selected chromosomes.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with columns: rsid (index), chrom, pos, genotype
+            Chromosome, position and genotype indexed by rsID. Adding markers
+            sorts rows by chromosome and position. Otherwise, chromosomes
+            follow the requested order.
         """
         if chromosomes is None:
             chromosomes = list(REFERENCE_SEQUENCE_CHROMS)
+        if len(chromosomes) == 0:
+            return get_empty_snps_dataframe()
 
+        df = self._generate_calls(num_snps, chromosomes, missing_rate=missing_rate)
+        if inject_build_markers:
+            markers = self._build_markers(chromosomes)
+            if not markers.empty:
+                df = self._sort_snps_dataframe(pd.concat([df, markers]))
+
+        df.index = _sequential_rsids(df.index)
+        return df
+
+    def _generate_calls(
+        self,
+        num_snps: int,
+        chromosomes: list[str],
+        *,
+        missing_rate: float = _DEFAULT_MISSING_RATE,
+    ) -> pd.DataFrame:
+        """Generate calls in the requested chromosome order without assigning rsIDs."""
         snps_per_chrom = self._calculate_snps_per_chromosome(num_snps, chromosomes)
         all_snps = []
-        rsid_counter = 1
 
         for chrom in chromosomes:
             n = snps_per_chrom[chrom]
@@ -98,34 +139,14 @@ class SyntheticSNPGenerator:
             # Generate unique positions efficiently
             positions = self._generate_unique_positions(n, chrom_size)
             genotypes = self._generate_genotypes(n, missing_rate)
-            rsids = [f"rs{rsid_counter + i}" for i in range(n)]
-            rsid_counter += n
 
             all_snps.append(
-                pd.DataFrame(
-                    {
-                        "rsid": rsids,
-                        "chrom": chrom,
-                        "pos": positions,
-                        "genotype": genotypes,
-                    }
-                )
+                pd.DataFrame({"chrom": chrom, "pos": positions, "genotype": genotypes})
             )
 
-        if not all_snps:
-            return get_empty_snps_dataframe()
-
-        df = pd.concat(all_snps, ignore_index=True).set_index("rsid")
+        df = pd.concat(all_snps, ignore_index=True)
         df["chrom"] = df["chrom"].astype(object)
-        df["pos"] = df["pos"].astype(np.uint32)
         df["genotype"] = df["genotype"].astype(object)
-
-        if inject_build_markers:
-            df = self._inject_build_markers(df, chromosomes)
-
-        # Renumber RSIDs sequentially while preserving build markers
-        df = self._renumber_rsids_sequentially(df)
-
         return df
 
     def create_example_dataset_pair(self, output_dir: str = ".") -> tuple[str, str]:
@@ -144,13 +165,13 @@ class SyntheticSNPGenerator:
         tuple of (str, str)
             Paths to (file1_23andme, file2_ftdna)
         """
-        # Generate base dataset (~700K SNPs shared between files)
-        base_snps = self._generate_base_snps(700000)
-
-        # File 1: 23andMe format with ~991K SNPs
-        file1_df = self._create_file1_dataframe(base_snps, 291786)
-
-        # File 2: FTDNA format with ~715K SNPs, including discrepancies
+        base_snps = self.generate_snps(num_snps=700000, inject_build_markers=False)
+        file1_df = self._assemble_example_snps(
+            base_snps,
+            291786,
+            rsid_offset=10_000_000,
+            chromosomes=list(REFERENCE_SEQUENCE_CHROMS),
+        )
         file2_df = self._create_file2_dataframe(base_snps, 15194)
 
         # Save files
@@ -165,39 +186,24 @@ class SyntheticSNPGenerator:
 
         return path1, path2
 
-    def _generate_base_snps(self, num_snps: int) -> pd.DataFrame:
-        """Generate base SNPs with sequential rsIDs."""
-        base = self.generate_snps(num_snps=num_snps, inject_build_markers=False)
-        base = self._sort_snps_dataframe(base).reset_index(drop=True)
-        base.index = pd.Index([f"rs{i + 1}" for i in range(len(base))], name="rsid")
-        return base
-
-    def _create_file1_dataframe(
-        self, base_snps: pd.DataFrame, unique_count: int
+    def _assemble_example_snps(
+        self,
+        base_snps: pd.DataFrame,
+        unique_count: int,
+        *,
+        rsid_offset: int,
+        chromosomes: list[str],
     ) -> pd.DataFrame:
-        """Create file 1 DataFrame (23andMe format).
-
-        Note: RSIDs are NOT renumbered here to preserve RSID correspondence
-        with file2 for merge functionality. Unique SNPs use offset 10_000_001
-        to clearly distinguish them from base SNPs (rs1-rs700000).
-        """
-        # Use large offset to clearly separate unique SNPs from base SNPs
-        unique = self._generate_unique_snps(unique_count, 10_000_000)
-        df = self._sort_snps_dataframe(pd.concat([base_snps, unique]))
-        return self._inject_build_markers(df, list(REFERENCE_SEQUENCE_CHROMS))
+        """Combine shared calls, file-specific calls and build markers in genomic order."""
+        unique = self._generate_calls(unique_count, chromosomes)
+        unique.index = _sequential_rsids(unique.index, offset=rsid_offset)
+        markers = self._build_markers(chromosomes)
+        return self._sort_snps_dataframe(pd.concat([base_snps, unique, markers]))
 
     def _create_file2_dataframe(
         self, base_snps: pd.DataFrame, unique_count: int
     ) -> pd.DataFrame:
-        """Create file 2 DataFrame (FTDNA format) with discrepancies.
-
-        Note: RSIDs are NOT renumbered here to preserve RSID correspondence
-        with file1 for merge functionality. Unique SNPs use offset 20_000_001
-        to clearly distinguish them from base SNPs and file1's unique SNPs.
-
-        This file only includes autosomal chromosomes (1-22), no X, Y, or MT.
-        """
-        # Only include autosomal chromosomes (1-22) for FTDNA format
+        """Create the autosomal FTDNA dataset with position and genotype discrepancies."""
         autosomal_chroms = [str(i) for i in range(1, 23)]
 
         # Filter base SNPs to autosomal chromosomes only
@@ -211,26 +217,12 @@ class SyntheticSNPGenerator:
             file2_base, 151, exclude=pos_disc_indices
         )
 
-        # Use large offset to clearly separate unique SNPs from base SNPs
-        # Generate unique SNPs only for autosomal chromosomes
-        unique = self._generate_unique_snps(
-            unique_count, 20_000_000, chromosomes=autosomal_chroms
+        return self._assemble_example_snps(
+            file2_base,
+            unique_count,
+            rsid_offset=20_000_000,
+            chromosomes=autosomal_chroms,
         )
-        df = self._sort_snps_dataframe(pd.concat([file2_base, unique]))
-        return self._inject_build_markers(df, autosomal_chroms)
-
-    def _generate_unique_snps(
-        self, count: int, rsid_offset: int, chromosomes: list[str] | None = None
-    ) -> pd.DataFrame:
-        """Generate unique SNPs with rsIDs starting after offset."""
-        unique = self.generate_snps(
-            num_snps=count, inject_build_markers=False, chromosomes=chromosomes
-        )
-        unique = unique.reset_index(drop=True)
-        unique.index = pd.Index(
-            [f"rs{rsid_offset + i + 1}" for i in range(len(unique))], name="rsid"
-        )
-        return unique
 
     def _introduce_position_discrepancies(
         self, df: pd.DataFrame, count: int
@@ -326,10 +318,8 @@ class SyntheticSNPGenerator:
 
         return genotypes
 
-    def _inject_build_markers(
-        self, df: pd.DataFrame, chromosomes: list[str]
-    ) -> pd.DataFrame:
-        """Inject known marker SNPs at their correct positions for build detection."""
+    def _build_markers(self, chromosomes: list[str]) -> pd.DataFrame:
+        """Generate build markers for the selected chromosomes."""
         marker_rows = []
         for rsid, marker_data in BUILD_MARKER_SNPS.items():
             chrom = marker_data["chrom"]
@@ -343,35 +333,9 @@ class SyntheticSNPGenerator:
                     }
                 )
 
-        if marker_rows:
-            marker_df = pd.DataFrame(marker_rows).set_index("rsid")
-            df = df[~df.index.isin(marker_df.index)]
-            df = self._sort_snps_dataframe(pd.concat([df, marker_df]))
-
-        return df
-
-    def _renumber_rsids_sequentially(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Renumber RSIDs sequentially while preserving build marker RSIDs.
-
-        After sorting by chromosome and position, RSIDs are renumbered to be
-        sequential (rs1, rs2, rs3, ...) for a cleaner output. Build marker
-        RSIDs are preserved to ensure build detection continues to work.
-        """
-        # Get the set of build marker rsids that must be preserved
-        marker_rsids = set(BUILD_MARKER_SNPS.keys())
-
-        # Create new index with sequential rsids, preserving markers
-        new_index = []
-        counter = 1
-        for rsid in df.index:
-            if rsid in marker_rsids:
-                new_index.append(rsid)
-            else:
-                new_index.append(f"rs{counter}")
-                counter += 1
-
-        df.index = pd.Index(new_index, name="rsid")
-        return df
+        if not marker_rows:
+            return get_empty_snps_dataframe()
+        return pd.DataFrame(marker_rows).set_index("rsid")
 
     def _sort_snps_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
         """Sort SNPs dataframe by chromosome and position.

@@ -186,50 +186,94 @@ def resolve_build(
     return CleanStepResult(data, {})
 
 
-def _deduplicate_alleles(data: SNPData, rsids: pd.Index) -> SNPData:
-    if rsids.empty:
-        return data
-
-    frame = data._frame.copy(deep=False)
+def _shorten_alleles(frame: pd.DataFrame, rows: pd.Index) -> None:
     genotype = frame["genotype"]
-    alleles = [call[0] for call in genotype.loc[rsids]]
+    alleles = [call[0] for call in genotype.loc[rows]]
     if isinstance(genotype.dtype, pd.CategoricalDtype):
         missing = pd.Index(alleles).difference(genotype.cat.categories, sort=False)
         if not missing.empty:
             frame["genotype"] = genotype.cat.add_categories(missing)
-    frame.loc[rsids, "genotype"] = alleles
-    return data.with_frame(frame)
+    frame.loc[rows, "genotype"] = alleles
+
+
+def _clean_alleles_by_row(
+    data: SNPData, chromosomes: tuple[str, ...]
+) -> tuple[SNPData, pd.DataFrame]:
+    # rsIDs can repeat, so keep row positions as labels until cleanup is complete.
+    frame = data._frame.reset_index(drop=True)
+    remove: list[int] = []
+    shorten: list[int] = []
+    for chrom in chromosomes:
+        candidates = frame.loc[frame["chrom"] == chrom]
+        if chrom != "MT":
+            candidates = _non_par(candidates, data.build, chrom)
+        if candidates.empty:
+            continue
+        calls = data.with_frame(candidates)
+        remove.extend(calls.heterozygous().index)
+        shorten.extend(calls.homozygous().index)
+
+    if shorten:
+        rows = pd.Index(shorten)
+        _shorten_alleles(frame, rows)
+        frame.loc[rows, "phased"] = False
+        if "phase_set" in frame:
+            frame.loc[rows, "phase_set"] = pd.NA
+
+    # Detach retained rows and rsIDs even when no calls were removed.
+    frame = frame.drop(remove)
+    frame.index = data._frame.index[frame.index]
+
+    report = get_empty_snps_dataframe()
+    if remove:
+        report = pd.concat([report, data.frame.iloc[remove]])
+    return data.with_frame(frame), report
 
 
 def deduplicate_xy(
     data: SNPData, resources: ResourceProvider | None
 ) -> CleanStepResult:
     """Shorten non-PAR X and Y homozygotes and report heterozygotes."""
-    data, report = _deduplicate_xy(data, get_empty_snps_dataframe())
+    data, report = _clean_alleles_by_row(data, ("X", "Y"))
     return CleanStepResult(data, {"discrepant_xy": report})
-
-
-def _deduplicate_xy(
-    data: SNPData, report: pd.DataFrame
-) -> tuple[SNPData, pd.DataFrame]:
-    for chrom in ("X", "Y"):
-        discrepant = _get_non_par_snps(data, chrom)
-        report = pd.concat([report, data.frame.loc[discrepant]])
-        data = data.with_frame(data._frame.drop(discrepant))
-        rsids = _get_non_par_snps(data, chrom, heterozygous=False)
-        data = _deduplicate_alleles(data, rsids)
-    return data, report
 
 
 def deduplicate_mt(
     data: SNPData, resources: ResourceProvider | None
 ) -> CleanStepResult:
     """Shorten MT homozygotes and report heterozygotes."""
+    data, report = _clean_alleles_by_row(data, ("MT",))
+    return CleanStepResult(data, {"heterozygous_mt": report})
+
+
+def _legacy_shorten_alleles(data: SNPData, rsids: pd.Index) -> SNPData:
+    if rsids.empty:
+        return data
+    frame = data._frame.copy(deep=False)
+    _shorten_alleles(frame, rsids)
+    return data.with_frame(frame)
+
+
+def _deduplicate_xy(
+    data: SNPData, report: pd.DataFrame
+) -> tuple[SNPData, pd.DataFrame]:
+    for chrom in ("X", "Y"):
+        discrepant = _non_par(data.heterozygous(chrom), data.build, chrom).index
+        report = pd.concat([report, data.frame.loc[discrepant]])
+        data = data.with_frame(data._frame.drop(discrepant))
+        rsids = _non_par(data.homozygous(chrom), data.build, chrom).index
+        data = _legacy_shorten_alleles(data, rsids)
+    return data, report
+
+
+def _legacy_deduplicate_mt(
+    data: SNPData, resources: ResourceProvider | None
+) -> CleanStepResult:
     frame = data.frame
     heterozygous = frame.loc[data.heterozygous("MT").index].index
     report = pd.concat([get_empty_snps_dataframe(), frame.loc[heterozygous]])
     data = data.with_frame(data._frame.drop(heterozygous))
-    data = _deduplicate_alleles(data, data.homozygous("MT").index)
+    data = _legacy_shorten_alleles(data, data.homozygous("MT").index)
     return CleanStepResult(data, {"heterozygous_mt": report})
 
 
@@ -239,6 +283,7 @@ def assign_par_and_clean_xy(
     *,
     par_rsids: Iterable[str] | None = None,
     sex_chrom: str | None = "X",
+    _legacy_duplicates: bool = False,
 ) -> CleanStepResult:
     """Assign PAR placements and clean XY using the original sex evidence."""
     # A newly assigned X call must not trigger or suppress cleanup.
@@ -248,6 +293,9 @@ def assign_par_and_clean_xy(
             data, par_rsids, resources if resources is not None else default_provider()
         ).sort()
     if clean_xy:
+        if _legacy_duplicates:
+            data, report = _deduplicate_xy(data, get_empty_snps_dataframe())
+            return CleanStepResult(data, {"discrepant_xy": report})
         return deduplicate_xy(data, resources)
     return CleanStepResult(data, {})
 
@@ -272,10 +320,15 @@ def cleaning_steps(
     steps.append(partial(resolve_build, report_mixed=report_mixed))
     if par_rsids is not None or sex_chrom is not None:
         steps.append(
-            partial(assign_par_and_clean_xy, par_rsids=par_rsids, sex_chrom=sex_chrom)
+            partial(
+                assign_par_and_clean_xy,
+                par_rsids=par_rsids,
+                sex_chrom=sex_chrom,
+                _legacy_duplicates=_legacy_duplicates,
+            )
         )
     if clean_mt:
-        steps.append(deduplicate_mt)
+        steps.append(_legacy_deduplicate_mt if _legacy_duplicates else deduplicate_mt)
     return tuple(steps)
 
 
@@ -412,10 +465,8 @@ def assign_par(
     return data.with_frame(snps)
 
 
-def _get_non_par_snps(
-    data: SNPData, chrom: str, *, heterozygous: bool = True
-) -> pd.Index:
-    regions = PAR_REGIONS.get(data.build)
+def _non_par(calls: pd.DataFrame, build: int, chrom: str) -> pd.DataFrame:
+    regions = PAR_REGIONS.get(build)
     if regions is None:
         # The legacy cleanup accessed the chrom column of an empty PAR table.
         raise AttributeError(
@@ -426,5 +477,4 @@ def _get_non_par_snps(
     chrom_regions = regions[chrom]
     _, par1_stop = chrom_regions["PAR1"]
     par2_start, _ = chrom_regions["PAR2"]
-    calls = data.heterozygous(chrom) if heterozygous else data.homozygous(chrom)
-    return calls.loc[(calls.pos > par1_stop) & (calls.pos < par2_start)].index
+    return calls.loc[(calls.pos > par1_stop) & (calls.pos < par2_start)]

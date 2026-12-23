@@ -5,7 +5,14 @@ import pandas as pd
 import pytest
 
 from snps.data import SNPData, get_empty_snps_dataframe
-from snps.ops.clean import CleanStepResult, clean, cleaning_steps, deduplicate_rsids
+from snps.ops.clean import (
+    CleanStepResult,
+    clean,
+    cleaning_steps,
+    deduplicate_mt,
+    deduplicate_rsids,
+    deduplicate_xy,
+)
 from snps.results import CleanResult
 from snps.testing import create_snp_df
 
@@ -60,6 +67,63 @@ def test_clean_extends_categories_only_for_shortened_calls() -> None:
     assert pd.isna(calls.at["rs4"])
     assert calls.cat.categories.tolist() == [*categories, "T", "A"]
     assert calls.cat.ordered
+
+
+@pytest.mark.parametrize("genotype", ["TT", "T"])
+def test_allele_cleanup_detaches_kept_rows(genotype: str) -> None:
+    frame = create_snp_df(["rs1", "rs2"], ["1", "MT"], [1, 100], ["AT", genotype])
+    frame.index = frame.index.astype("str")
+    data = SNPData(frame, build=37, build_detected=True)
+    cleaned = deduplicate_mt(data, None).data.frame
+
+    positions = cleaned["pos"].to_numpy(copy=False)
+    positions.setflags(write=True)
+    positions[0] = 123
+    rsids = cleaned.index.to_numpy(copy=False)
+    rsids.setflags(write=True)
+    rsids[0] = "other"
+
+    assert data.frame["pos"].tolist() == [1, 100]
+    assert data.frame.index.tolist() == ["rs1", "rs2"]
+
+
+def test_cleanup_of_interleaved_xy_calls_with_one_rsid() -> None:
+    frame = (
+        create_snp_df(
+            ["rs1"] * 4,
+            ["Y", "X", "Y", "X"],
+            [7_500_000, 7_500_001, 7_500_002, 7_500_003],
+            ["GG", "CG", "AG", "TT"],
+        )
+        .astype({"genotype": "category"})
+        .assign(phased=True)
+    )
+
+    result = deduplicate_xy(SNPData(frame, build=37), None)
+
+    assert list(result.data.frame.itertuples(name=None)) == [
+        ("rs1", "Y", 7_500_000, "G"),
+        ("rs1", "X", 7_500_003, "T"),
+    ]
+    assert not result.data.phased.any()
+    assert result.data.frame["genotype"].cat.categories[-2:].tolist() == ["T", "G"]
+    assert list(result.reports["discrepant_xy"].itertuples(name=None)) == [
+        ("rs1", "X", 7_500_001, "CG"),
+        ("rs1", "Y", 7_500_002, "AG"),
+    ]
+
+
+@pytest.mark.parametrize(("chrom", "pos"), [("X", 7_500_000), ("MT", 100)])
+def test_legacy_cleanup_shortens_by_rsid_and_keeps_phase(chrom: str, pos: int) -> None:
+    frame = create_snp_df(
+        ["rs1", "rs1"], ["1", chrom], [123, pos], ["AG", "TT"]
+    ).assign(phased=True)
+    steps = cleaning_steps(deduplicate=False, _legacy_duplicates=True)
+
+    result = clean(SNPData(frame), steps=steps)
+
+    assert result.data.frame["genotype"].tolist() == ["A", "T"]
+    assert result.data.phased.all()
 
 
 def test_interleaved_duplicates_keep_group_order_and_matching_phase_sets() -> None:

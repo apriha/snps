@@ -70,7 +70,7 @@ def test_clean_extends_categories_only_for_shortened_calls() -> None:
 
 
 @pytest.mark.parametrize("genotype", ["TT", "T"])
-def test_allele_cleanup_detaches_kept_rows(genotype: str) -> None:
+def test_allele_cleanup_copies_positions_and_rsids(genotype: str) -> None:
     frame = create_snp_df(["rs1", "rs2"], ["1", "MT"], [1, 100], ["AT", genotype])
     frame.index = frame.index.astype("str")
     data = SNPData(frame, build=37, build_detected=True)
@@ -215,7 +215,7 @@ def test_duplicate_report_keeps_input_order_and_dtypes_before_sorting(
 
 
 @pytest.mark.parametrize("categorical", [False, True])
-def test_conflict_flags_are_detached_and_dropped_after_filtering(
+def test_conflict_flags_are_copied_and_dropped_after_filtering(
     categorical: bool,
 ) -> None:
     frame = create_snp_df(["rs1", "rs2"], ["1", "1"], [10, 11], ["AG", "TT"])
@@ -330,7 +330,7 @@ def test_empty_clean_reports_match_populated_report_schema() -> None:
 
 @pytest.mark.parametrize("container", ["step", "result"])
 @pytest.mark.parametrize("source", ["input", "getter"])
-def test_report_category_labels_are_detached(container: str, source: str) -> None:
+def test_report_category_labels_are_independent(container: str, source: str) -> None:
     def categorical_report() -> pd.DataFrame:
         frame = create_snp_df(
             ["rs1", "rs2"], ["X", "X"], [7500000, 7500001], ["AG", "AG"]

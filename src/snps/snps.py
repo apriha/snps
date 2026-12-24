@@ -23,6 +23,7 @@ from snps.ops.clean import (
     cleaning_steps,
     par_lookup_order,
 )
+from snps.ops.qc import compute_cluster_overlap, identify_low_quality_snps
 from snps.resources import Resources
 from snps.resources._provider import default_provider
 from snps.utils import Parallelizer
@@ -232,7 +233,7 @@ class SNPs:
         str
             Data source(s) for this ``SNPs`` object, separated by ", ".
         """
-        return ", ".join(self._data.source)
+        return self._data._source_summary
 
     @property
     def snps(self):
@@ -889,21 +890,27 @@ class SNPs:
         y_snps_not_null_threshold=0.3,
         chrom="X",
     ):
-        """Determine sex from SNPs using thresholds.
+        """Estimate sex from SNPs on the X or Y chromosome.
+
+        Both fractions use the total number of SNPs on the selected chromosome,
+        including no-calls, as the denominator.
 
         Parameters
         ----------
         heterozygous_x_snps_threshold : float
-            percentage heterozygous X SNPs; above this threshold, Female is determined
+            Return 'Female' when the fraction of heterozygous X calls exceeds
+            this threshold. Otherwise return 'Male'.
         y_snps_not_null_threshold : float
-            percentage Y SNPs that are not null; above this threshold, Male is determined
+            Return 'Male' when the fraction of non-null Y calls exceeds this
+            threshold. Otherwise return 'Female'.
         chrom : {"X", "Y"}
-            use X or Y chromosome SNPs to determine sex
+            Chromosome to use for the estimate.
 
         Returns
         -------
         str
-            'Male' or 'Female' if detected, else empty str
+            'Male' or 'Female', or an empty string if the selected chromosome
+            has no SNPs or is neither X nor Y.
         """
         return self._data.determine_sex(
             heterozygous_x_snps_threshold=heterozygous_x_snps_threshold,
@@ -1549,6 +1556,13 @@ class SNPs:
         )
         return self.valid
 
+    def _qc_data(self):
+        if self.build != 37:
+            to_remap = copy.deepcopy(self)
+            to_remap.remap(37)  # clusters are relative to Build 37
+            return to_remap._data
+        return self._data
+
     def compute_cluster_overlap(self, cluster_overlap_threshold=0.95):
         """Compute overlap with chip clusters.
 
@@ -1585,80 +1599,24 @@ class SNPs:
 
         References
         ----------
-        .. [1] Chang Lu, Bastian Greshake Tzovaras, Julian Gough, A survey of
-               direct-to-consumer genotype data, and quality control tool
-               (GenomePrep) for research, Computational and Structural
-               Biotechnology Journal, Volume 19, 2021, Pages 3747-3754, ISSN
-               2001-0370, https://doi.org/10.1016/j.csbj.2021.06.040.
+        .. [1] Lu et al., https://doi.org/10.1016/j.csbj.2021.06.040.
         """
 
-        # information from Lu et. al (Ref. [1]_), Table 2 and Fig. 2
-        df = pd.DataFrame(
-            data={
-                "cluster_id": ["c1", "c3", "c4", "c5", "v5"],
-                "company_composition": [
-                    "23andMe-v4",
-                    "AncestryDNA-v1, FTDNA, MyHeritage",
-                    "23andMe-v3",
-                    "AncestryDNA-v2",
-                    "23andMe-v5, LivingDNA",
-                ],
-                "chip_base_deduced": [
-                    "HTS iSelect HD",
-                    "OmniExpress",
-                    "OmniExpress plus",
-                    "OmniExpress plus",
-                    "Illumina GSAs",
-                ],
-                "snps_in_cluster": [0] * 5,
-                "snps_in_common": [0] * 5,
-            }
+        df, cluster, chip, chip_version, source_mismatch = compute_cluster_overlap(
+            self._qc_data(),
+            cluster_overlap_threshold=cluster_overlap_threshold,
+            resources=self._resources,
         )
-        df = df.set_index("cluster_id")
-
-        if self.build != 37:
-            to_remap = copy.deepcopy(self)
-            to_remap.remap(37)  # clusters are relative to Build 37
-            self_snps = to_remap.snps[["chrom", "pos"]].drop_duplicates()
-        else:
-            self_snps = self.snps[["chrom", "pos"]].drop_duplicates()
-
-        chip_clusters = self._resources.get_chip_clusters()
-
-        for cluster in df.index.values:
-            cluster_snps = chip_clusters.loc[
-                chip_clusters.clusters.str.contains(cluster)
-            ][["chrom", "pos"]]
-            df.loc[cluster, "snps_in_cluster"] = len(cluster_snps)
-            df.loc[cluster, "snps_in_common"] = len(
-                self_snps.merge(cluster_snps, how="inner")
-            )
-
-        df["overlap_with_cluster"] = df.snps_in_common / df.snps_in_cluster
-        df["overlap_with_self"] = df.snps_in_common / len(self_snps)
-
-        max_overlap = df.overlap_with_cluster.idxmax()
-
-        if (
-            df.overlap_with_cluster.loc[max_overlap] > cluster_overlap_threshold
-            and df.overlap_with_self.loc[max_overlap] > cluster_overlap_threshold
-        ):
-            self._cluster = max_overlap
-            self._chip = df.chip_base_deduced.loc[max_overlap]
-
-            company_composition = df.company_composition.loc[max_overlap]
-
-            if self.source in company_composition:
-                if self.source == "23andMe" or self.source == "AncestryDNA":
-                    i = company_composition.find("v")
-                    self._chip_version = company_composition[i : i + 2]
-            else:
+        if cluster is not None:
+            self._cluster = cluster
+            self._chip = chip
+            if chip_version is not None:
+                self._chip_version = chip_version
+            if source_mismatch:
                 logger.warning(
                     "Detected SNPs data source not found in cluster's company composition"
                 )
-
         self._cluster_overlap_computed = True
-
         return df
 
     def identify_low_quality_snps(self):
@@ -1675,24 +1633,12 @@ class SNPs:
         to a cluster per
         :meth:`compute_cluster_overlap() <snps.snps.SNPs.compute_cluster_overlap>`.
         """
-        if self.build != 37:
-            to_remap = copy.deepcopy(self)
-            to_remap.remap(37)  # clusters are relative to Build 37
-            self_snps = to_remap.snps[["chrom", "pos"]]
-        else:
-            self_snps = self.snps[["chrom", "pos"]]
-
+        data = self._qc_data()
         low_quality_snps = self._resources.get_low_quality_snps()
-
         if self.cluster:
-            cluster_snps = low_quality_snps.loc[
-                low_quality_snps.cluster.str.contains(self.cluster)
-            ][["chrom", "pos"]]
-            # keep index after merge; https://stackoverflow.com/a/11982843
-            merged = (
-                self_snps.reset_index()
-                .merge(cluster_snps, how="inner")
-                .set_index("rsid")
+            self._low_quality = identify_low_quality_snps(
+                data,
+                cluster=self.cluster,
+                low_quality_snps=low_quality_snps,
+                by_rsid=True,
             )
-
-            self._low_quality = merged.index

@@ -51,7 +51,7 @@ def get_empty_snps_dataframe() -> pd.DataFrame:
 
 
 def _copy_index(index: pd.Index) -> pd.Index:
-    """Detach index buffers, including category labels."""
+    """Copy the index and any category labels."""
     owned = index.copy(deep=True)
     if isinstance(owned, pd.CategoricalIndex):
         owned = owned.set_categories(owned.categories.copy(deep=True), rename=True)
@@ -142,7 +142,7 @@ class SNPData:
 
     @property
     def _genotype_conflicted(self) -> pd.Series[bool]:
-        """Return detached flags that are True for genotype conflicts."""
+        """Return a copy of the mask marking rows with conflicting genotypes."""
         flags = (
             self._frame["genotype_conflicted"].to_numpy()
             if "genotype_conflicted" in self._frame
@@ -305,6 +305,10 @@ class SNPData:
             return ""
 
     @property
+    def _source_summary(self) -> str:
+        return ", ".join(self.source)
+
+    @property
     def sex(self) -> str:
         """Sex derived from SNPs.
 
@@ -391,47 +395,12 @@ class SNPData:
         y_snps_not_null_threshold: float = 0.3,
         chrom: str = "X",
     ) -> str:
-        """Determine sex from SNPs using thresholds.
+        """See ``SNPs.determine_sex`` for the X and Y threshold rules."""
+        from snps.ops.sex import determine_sex
 
-        Parameters
-        ----------
-        heterozygous_x_snps_threshold : float
-            percentage heterozygous X SNPs; above this threshold, Female is determined
-        y_snps_not_null_threshold : float
-            percentage Y SNPs that are not null; above this threshold, Male is determined
-        chrom : {"X", "Y"}
-            use X or Y chromosome SNPs to determine sex
-
-        Returns
-        -------
-        str
-            'Male' or 'Female' if detected, else empty str
-        """
-        if not self._frame.empty:
-            if chrom == "X":
-                return self._determine_sex_X(heterozygous_x_snps_threshold)
-            elif chrom == "Y":
-                return self._determine_sex_Y(y_snps_not_null_threshold)
-        return ""
-
-    def _determine_sex_X(self, threshold: float) -> str:
-        x_snps = self.get_count("X")
-
-        if x_snps > 0:
-            if len(self.heterozygous("X")) / x_snps > threshold:
-                return "Female"
-            else:
-                return "Male"
-        else:
-            return ""
-
-    def _determine_sex_Y(self, threshold: float) -> str:
-        y_snps = self.get_count("Y")
-
-        if y_snps > 0:
-            if len(self.notnull("Y")) / y_snps > threshold:
-                return "Male"
-            else:
-                return "Female"
-        else:
-            return ""
+        return determine_sex(
+            self,
+            heterozygous_x_snps_threshold=heterozygous_x_snps_threshold,
+            y_snps_not_null_threshold=y_snps_not_null_threshold,
+            chrom=chrom,
+        )

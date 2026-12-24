@@ -39,7 +39,7 @@ class CleanStepResult:
 
     @property
     def reports(self) -> Mapping[str, pd.DataFrame]:
-        """Return a read-only mapping of report names to detached frames."""
+        """Return a read-only mapping of report names to DataFrame copies."""
         return MappingProxyType(
             {name: _copy_report(frame) for name, frame in self._reports.items()}
         )
@@ -220,7 +220,6 @@ def _clean_alleles_by_row(
         if "phase_set" in frame:
             frame.loc[rows, "phase_set"] = pd.NA
 
-    # Detach retained rows and rsIDs even when no calls were removed.
     frame = frame.drop(remove)
     frame.index = data._frame.index[frame.index]
 

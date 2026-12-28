@@ -114,11 +114,11 @@ def test_cleanup_of_interleaved_xy_calls_with_one_rsid() -> None:
 
 
 @pytest.mark.parametrize(("chrom", "pos"), [("X", 7_500_000), ("MT", 100)])
-def test_legacy_cleanup_shortens_by_rsid_and_keeps_phase(chrom: str, pos: int) -> None:
+def test_snps_cleanup_shortens_by_rsid_and_keeps_phase(chrom: str, pos: int) -> None:
     frame = create_snp_df(
         ["rs1", "rs1"], ["1", chrom], [123, pos], ["AG", "TT"]
     ).assign(phased=True)
-    steps = cleaning_steps(deduplicate=False, _legacy_duplicates=True)
+    steps = cleaning_steps(deduplicate=False, _snps_constructor=True)
 
     result = clean(SNPData(frame), steps=steps)
 

@@ -2,28 +2,34 @@
 
 from __future__ import annotations
 
-from snps.data import SNPData
+from snps.data import Sex, SNPData, _heterozygous
 
 
 def determine_sex(
     data: SNPData,
     *,
-    heterozygous_x_snps_threshold: float = 0.03,
-    y_snps_not_null_threshold: float = 0.3,
-    chrom: str = "X",
-) -> str:
-    """Estimate sex from X heterozygosity or the Y call rate."""
-    if not data.valid:
-        return ""
+    heterozygous_x_threshold: float = 0.03,
+    y_not_null_threshold: float = 0.3,
+    chrom: str | None = "X",
+    require_call: bool = True,
+) -> Sex | None:
+    """Apply the threshold rules in ``SNPs.determine_sex``.
+
+    When ``require_call`` is true, skip chromosomes with no called genotypes.
+    """
+    if not data.valid or chrom not in ("X", "Y"):
+        return None
+
+    frame = data._frame
+    genotypes = frame.loc[frame["chrom"] == chrom, "genotype"]
+    if genotypes.empty:
+        return None
+    called = int(genotypes.count())
+    if require_call and not called:
+        return None
 
     if chrom == "X":
-        x_snps = data.get_count("X")
-        if x_snps > 0:
-            fraction = len(data.heterozygous("X")) / x_snps
-            return "Female" if fraction > heterozygous_x_snps_threshold else "Male"
-    elif chrom == "Y":
-        y_snps = data.get_count("Y")
-        if y_snps > 0:
-            fraction = len(data.notnull("Y")) / y_snps
-            return "Male" if fraction > y_snps_not_null_threshold else "Female"
-    return ""
+        fraction = int(_heterozygous(genotypes).sum()) / len(genotypes)
+        return Sex.FEMALE if fraction > heterozygous_x_threshold else Sex.MALE
+    fraction = called / len(genotypes)
+    return Sex.MALE if fraction > y_not_null_threshold else Sex.FEMALE

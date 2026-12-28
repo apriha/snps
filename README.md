@@ -46,7 +46,7 @@ genotype data*
 
 ### Analysis
 
-- Derive sex from SNPs
+- Estimate sex from SNPs
 - Detect deduced genotype / chip array and chip version based on [chip clusters](https://doi.org/10.1016/j.csbj.2021.06.040)
 
 ## Supported Genotype Files

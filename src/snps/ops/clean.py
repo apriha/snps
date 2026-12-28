@@ -14,8 +14,9 @@ import numpy as np
 import pandas as pd
 
 from snps.constants import PAR_REGIONS
-from snps.data import SNPData, get_empty_snps_dataframe
+from snps.data import Sex, SNPData, get_empty_snps_dataframe
 from snps.ops.build import MixedBuildReporter, detect_build
+from snps.ops.sex import determine_sex
 from snps.resources._protocol import ResourceProvider
 from snps.resources._provider import default_provider
 from snps.resources._variation import _par_placements
@@ -282,17 +283,17 @@ def assign_par_and_clean_xy(
     *,
     par_rsids: Iterable[str] | None = None,
     sex_chrom: str | None = "X",
-    _legacy_duplicates: bool = False,
+    _snps_constructor: bool = False,
 ) -> CleanStepResult:
     """Assign PAR placements and clean XY using the original sex evidence."""
     # A newly assigned X call must not trigger or suppress cleanup.
-    clean_xy = sex_chrom is not None and data.determine_sex(chrom=sex_chrom) == "Male"
+    sex = determine_sex(data, chrom=sex_chrom, require_call=not _snps_constructor)
     if par_rsids is not None:
         data = assign_par(
             data, par_rsids, resources if resources is not None else default_provider()
         ).sort()
-    if clean_xy:
-        if _legacy_duplicates:
+    if sex is Sex.MALE:
+        if _snps_constructor:
             data, report = _deduplicate_xy(data, get_empty_snps_dataframe())
             return CleanStepResult(data, {"discrepant_xy": report})
         return deduplicate_xy(data, resources)
@@ -302,17 +303,17 @@ def assign_par_and_clean_xy(
 def cleaning_steps(
     *,
     deduplicate: bool = True,
-    _legacy_duplicates: bool = False,
+    _snps_constructor: bool = False,
     par_rsids: Iterable[str] | None = None,
     sex_chrom: str | None = "X",
     clean_mt: bool = True,
     report_mixed: MixedBuildReporter | None = None,
 ) -> tuple[CleanStep, ...]:
-    """Select steps that sort after deduplication except in the legacy constructor."""
+    """Sort after deduplication except in the ``SNPs`` constructor."""
     steps: list[CleanStep] = [rename_rsids]
     if not deduplicate:
         steps.append(sort)
-    elif _legacy_duplicates:
+    elif _snps_constructor:
         steps.extend((sort, _legacy_deduplicate_rsids))
     else:
         steps.extend((deduplicate_rsids, sort))
@@ -323,11 +324,11 @@ def cleaning_steps(
                 assign_par_and_clean_xy,
                 par_rsids=par_rsids,
                 sex_chrom=sex_chrom,
-                _legacy_duplicates=_legacy_duplicates,
+                _snps_constructor=_snps_constructor,
             )
         )
     if clean_mt:
-        steps.append(_legacy_deduplicate_mt if _legacy_duplicates else deduplicate_mt)
+        steps.append(_legacy_deduplicate_mt if _snps_constructor else deduplicate_mt)
     return tuple(steps)
 
 

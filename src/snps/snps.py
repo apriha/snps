@@ -24,6 +24,7 @@ from snps.ops.clean import (
     par_lookup_order,
 )
 from snps.ops.qc import compute_cluster_overlap, identify_low_quality_snps
+from snps.ops.sex import determine_sex
 from snps.resources import Resources
 from snps.resources._provider import default_provider
 from snps.utils import Parallelizer
@@ -70,7 +71,7 @@ class SNPs:
         rsids=(),
         resources=None,
     ):
-        """Object used to read, write, and remap genotype / raw data files.
+        """Read, write, and remap genotype files.
 
         Parameters
         ----------
@@ -90,12 +91,15 @@ class SNPs:
             Cache directory for a new :class:`~snps.resources.Resources`
             instance. Ignored if ``resources`` is supplied.
         deduplicate : bool
-            deduplicate RSIDs and make SNPs available as `SNPs.duplicate`
-        deduplicate_MT_chrom : bool
-            deduplicate alleles on MT; see `SNPs.heterozygous_MT`
+            Keep the first row for each rsID after sorting and report the
+            remaining rows in ``duplicate``.
         deduplicate_XY_chrom : bool or str
-            deduplicate alleles in the non-PAR regions of X and Y for males; see `SNPs.discrepant_XY`
-            if a `str` then this is the sex determination method to use X Y or XY
+            Clean calls between the pseudoautosomal regions on X and Y
+            only if the estimated sex is male. Use ``True`` or ``"X"`` to check X,
+            ``"Y"`` to check Y or ``False`` to skip this step. Removed calls
+            appear in ``discrepant_XY``.
+        deduplicate_MT_chrom : bool
+            Clean MT and report removed calls in ``heterozygous_MT``.
         parallelize : bool
             utilize multiprocessing to speedup calculations
         processes : int
@@ -105,6 +109,13 @@ class SNPs:
         resources : ResourceProvider, optional
             Provider for external data. If both ``resources`` and
             ``resources_dir`` are omitted, ``snps`` uses its shared provider.
+
+        Notes
+        -----
+        Allele cleanup shortens homozygous calls to one allele and removes
+        heterozygous calls. To preserve duplicate rows and the original calls,
+        set ``deduplicate``, ``deduplicate_XY_chrom`` and ``deduplicate_MT_chrom``
+        to ``False``.
         """
         self._file = file
         self._only_detect_source = only_detect_source
@@ -158,7 +169,7 @@ class SNPs:
                 logger.warning("no SNPs loaded...")
             steps = cleaning_steps(
                 deduplicate=deduplicate,
-                _legacy_duplicates=True,
+                _snps_constructor=True,
                 par_rsids=par_lookup_order(self._data) if assign_par_snps else None,
                 sex_chrom=(
                     "X"
@@ -514,14 +525,14 @@ class SNPs:
 
     @property
     def sex(self):
-        """Sex derived from SNPs.
+        """Estimate sex from X, falling back to Y only when X has no rows.
 
         Returns
         -------
         str
             'Male' or 'Female' if detected, else empty str
         """
-        return self._data.sex
+        return self.determine_sex() or self.determine_sex(chrom="Y")
 
     @property
     def unannotated_vcf(self):
@@ -890,19 +901,20 @@ class SNPs:
         y_snps_not_null_threshold=0.3,
         chrom="X",
     ):
-        """Estimate sex from SNPs on the X or Y chromosome.
+        """Estimate sex from X heterozygosity or the Y call rate.
 
-        Both fractions use the total number of SNPs on the selected chromosome,
-        including no-calls, as the denominator.
+        Both rates use all rows labeled with the selected chromosome,
+        including no-calls. If every call is missing, the rate is zero.
+        This estimate cannot establish karyotype or gender.
 
         Parameters
         ----------
         heterozygous_x_snps_threshold : float
-            Return 'Female' when the fraction of heterozygous X calls exceeds
-            this threshold. Otherwise return 'Male'.
+            Return 'Female' if X heterozygosity exceeds this threshold,
+            otherwise 'Male'.
         y_snps_not_null_threshold : float
-            Return 'Male' when the fraction of non-null Y calls exceeds this
-            threshold. Otherwise return 'Female'.
+            Return 'Male' if the Y call rate exceeds this threshold,
+            otherwise 'Female'.
         chrom : {"X", "Y"}
             Chromosome to use for the estimate.
 
@@ -912,11 +924,14 @@ class SNPs:
             'Male' or 'Female', or an empty string if the selected chromosome
             has no SNPs or is neither X nor Y.
         """
-        return self._data.determine_sex(
-            heterozygous_x_snps_threshold=heterozygous_x_snps_threshold,
-            y_snps_not_null_threshold=y_snps_not_null_threshold,
+        sex = determine_sex(
+            self._data,
+            heterozygous_x_threshold=heterozygous_x_snps_threshold,
+            y_not_null_threshold=y_snps_not_null_threshold,
             chrom=chrom,
+            require_call=False,
         )
+        return sex.value if sex is not None else ""
 
     def _deduplicate_XY_chrom(self):
         self._data, self._discrepant_XY = _deduplicate_xy(

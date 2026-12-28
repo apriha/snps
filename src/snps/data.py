@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
+from typing import Literal
 
 import pandas as pd
 from pandas.api.types import CategoricalDtype
@@ -11,6 +13,22 @@ from pandas.api.types import CategoricalDtype
 from snps.constants import NORMALIZED_DTYPES
 
 _NUMBER_OR_TEXT = re.compile("([0-9]+)|([^0-9]+)")
+
+
+class Sex(StrEnum):
+    """Sex estimated from X or Y genotypes."""
+
+    MALE = "Male"
+    FEMALE = "Female"
+
+
+def _heterozygous(genotype: pd.Series[str]) -> pd.Series[bool]:
+    """Return True for two called alleles that differ."""
+    return (
+        genotype.notna()
+        & (genotype.str.len() == 2)
+        & (genotype.str[0] != genotype.str[1])
+    )
 
 
 def _natural_sort_key(name: str) -> list[tuple[int, int | str]]:
@@ -309,18 +327,15 @@ class SNPData:
         return ", ".join(self.source)
 
     @property
-    def sex(self) -> str:
-        """Sex derived from SNPs.
+    def sex(self) -> Sex | None:
+        """Estimate sex from X, falling back to Y only when X has no calls.
 
         Returns
         -------
-        str
-            'Male' or 'Female' if detected, else empty str
+        Sex or None
+            See :meth:`determine_sex` for the thresholds and call requirements.
         """
-        sex = self.determine_sex(chrom="X")
-        if not sex:
-            sex = self.determine_sex(chrom="Y")
-        return sex
+        return self.determine_sex() or self.determine_sex(chrom="Y")
 
     # -- frame views ----------------------------------------------------------
 
@@ -343,11 +358,7 @@ class SNPData:
         """
         df = self._filter(chrom)
 
-        return df.loc[
-            (df.genotype.notnull())
-            & (df.genotype.str.len() == 2)
-            & (df.genotype.str[0] != df.genotype.str[1])
-        ]
+        return df.loc[_heterozygous(df["genotype"])]
 
     def homozygous(self, chrom: str = "") -> pd.DataFrame:
         """Get homozygous SNPs.
@@ -391,16 +402,40 @@ class SNPData:
 
     def determine_sex(
         self,
-        heterozygous_x_snps_threshold: float = 0.03,
-        y_snps_not_null_threshold: float = 0.3,
-        chrom: str = "X",
-    ) -> str:
-        """See ``SNPs.determine_sex`` for the X and Y threshold rules."""
+        *,
+        heterozygous_x_threshold: float = 0.03,
+        y_not_null_threshold: float = 0.3,
+        chrom: Literal["X", "Y"] = "X",
+    ) -> Sex | None:
+        """Estimate sex from one chromosome.
+
+        See :meth:`~snps.snps.SNPs.determine_sex` for the X and Y fractions,
+        threshold comparisons and limits of the estimate.
+
+        Parameters
+        ----------
+        heterozygous_x_threshold, y_not_null_threshold : float
+            Thresholds for X heterozygosity and Y call rate, respectively.
+        chrom : {"X", "Y"}
+            Chromosome to use for the estimate.
+
+        Returns
+        -------
+        Sex or None
+            ``None`` if the chromosome has no calls or is neither X nor Y.
+
+        Raises
+        ------
+        ValueError
+            If either threshold is not in [0, 1].
+        """
         from snps.ops.sex import determine_sex
 
+        if not (0 <= heterozygous_x_threshold <= 1 and 0 <= y_not_null_threshold <= 1):
+            raise ValueError("Sex thresholds must be finite probabilities in [0, 1]")
         return determine_sex(
             self,
-            heterozygous_x_snps_threshold=heterozygous_x_snps_threshold,
-            y_snps_not_null_threshold=y_snps_not_null_threshold,
-            chrom=chrom,
+            heterozygous_x_threshold=heterozygous_x_threshold,
+            y_not_null_threshold=y_not_null_threshold,
+            chrom=chrom if isinstance(chrom, str) else None,
         )

@@ -105,3 +105,18 @@ class QCResult:
     def overlap(self) -> pd.DataFrame:
         """Return overlap counts and fractions indexed by chip cluster ID."""
         return _copy_report(self._overlap)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class RemapReport:
+    """SNPs that could not be mapped to the target build."""
+
+    _unmapped: pd.DataFrame
+
+    def __init__(self, unmapped: pd.DataFrame) -> None:
+        object.__setattr__(self, "_unmapped", _copy_report(unmapped))
+
+    @property
+    def unmapped(self) -> pd.DataFrame:
+        """Return the excluded rows with their original coordinates."""
+        return _copy_report(self._unmapped)

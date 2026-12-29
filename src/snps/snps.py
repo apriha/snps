@@ -986,7 +986,7 @@ class SNPs:
         target_assembly : {'NCBI36', 'GRCh37', 'GRCh38', 36, 37, 38}
             assembly to remap to
         complement_bases : bool
-            complement bases when remapping SNPs to the minus strand
+            Whether to complement each allele when the source and target strands differ.
 
         Returns
         -------

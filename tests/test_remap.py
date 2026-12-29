@@ -200,3 +200,59 @@ def test_no_placed_rows(has_map: bool) -> None:
         assert placed.build == 38 and not placed.valid
     frame.index = frame.index.astype("str")
     pd.testing.assert_frame_equal(report.unmapped, frame, check_index_type=True)
+
+
+@pytest.mark.parametrize(
+    ("source_strand", "target_strand", "opposite"),
+    [
+        pytest.param(1, 1, False, id="forward-forward"),
+        pytest.param(-1, -1, False, id="reverse-reverse"),
+        pytest.param(1, -1, True, id="forward-reverse"),
+        pytest.param(-1, 1, True, id="reverse-forward"),
+    ],
+)
+@pytest.mark.parametrize("complement_bases", [True, False])
+@pytest.mark.parametrize("return_report", [True, False])
+def test_remap_strand_pairs(
+    source_strand: Literal[-1, 1],
+    target_strand: Literal[-1, 1],
+    opposite: bool,
+    complement_bases: bool,
+    return_report: bool,
+) -> None:
+    block = _block(317720, 317722, 501615, 501617, strand=target_strand)
+    block["original"]["strand"] = source_strand
+    resources = FakeResources(assembly_mapping_data={"1": {"mappings": [block]}})
+    frame = create_snp_df(
+        ["rs1", "rs2", "rs3"], ["1"] * 3, [317720, 317721, 317722], ["AG", "CT", np.nan]
+    )
+    frame["phased"] = [True, False, False]
+
+    result = remap(
+        SNPData(frame, build=37),
+        38,
+        resources=resources,
+        complement_bases=complement_bases,
+        return_report=return_report,
+    )
+    if return_report:
+        assert isinstance(result, tuple)
+        mapped, report = result
+        assert report.unmapped.empty
+    else:
+        assert isinstance(result, SNPData)
+        mapped = result
+
+    # Offsets 0, 1, 2 add to 501615 on equal strands or subtract from 501617
+    # on opposite strands. Complementing in allele order gives AG -> TC, CT -> GA.
+    if opposite:
+        rsids = ["rs3", "rs2", "rs1"]
+        calls = [np.nan, "GA", "TC"] if complement_bases else [np.nan, "CT", "AG"]
+        phased = [False, False, True]
+    else:
+        rsids = ["rs1", "rs2", "rs3"]
+        calls = ["AG", "CT", np.nan]
+        phased = [True, False, False]
+    expected = create_snp_df(rsids, ["1"] * 3, [501615, 501616, 501617], calls)
+    pd.testing.assert_frame_equal(mapped.frame, expected)
+    assert mapped.phased.tolist() == phased

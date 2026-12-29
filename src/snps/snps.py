@@ -24,6 +24,7 @@ from snps.ops.clean import (
     par_lookup_order,
 )
 from snps.ops.qc import compute_cluster_overlap, identify_low_quality_snps
+from snps.ops.remap import _remap_chromosome
 from snps.ops.sex import determine_sex
 from snps.resources import Resources
 from snps.resources._provider import default_provider
@@ -1088,116 +1089,13 @@ class SNPs:
 
         return chromosomes_remapped, chromosomes_not_remapped
 
-    def _remapper(self, task):
-        """Remap SNPs for a chromosome.
-
-        Parameters
-        ----------
-        task : dict
-            dict with `snps` to remap per `mappings`, optionally `complement_bases`
-
-        Returns
-        -------
-        pandas.DataFrame
-            remapped SNPs
-        """
-        temp = task["snps"].copy()
-        mappings = task["mappings"]
-        complement_bases = task["complement_bases"]
-
-        temp["remapped"] = False
-
-        pos_start = int(temp["pos"].describe()["min"])
-        pos_end = int(temp["pos"].describe()["max"])
-
-        for mapping in mappings["mappings"]:
-            orig_start = mapping["original"]["start"]
-            orig_end = mapping["original"]["end"]
-            mapped_start = mapping["mapped"]["start"]
-            mapped_end = mapping["mapped"]["end"]
-
-            orig_region = mapping["original"]["seq_region_name"]
-            mapped_region = mapping["mapped"]["seq_region_name"]
-
-            # skip if mapping is outside of range of SNP positions
-            if orig_end < pos_start or orig_start > pos_end:
-                continue
-
-            # find the SNPs that are being remapped for this mapping
-            snp_indices = temp.loc[
-                ~temp["remapped"]
-                & (temp["pos"] >= orig_start)
-                & (temp["pos"] <= orig_end)
-            ].index
-
-            # if there are no snp here, skip
-            if not len(snp_indices):
-                continue
-
-            orig_range_len = orig_end - orig_start
-            mapped_range_len = mapped_end - mapped_start
-
-            # if this would change chromosome, skip
-            # TODO allow within normal chromosomes
-            # TODO flatten patches
-            if orig_region != mapped_region:
-                logger.warning(
-                    f"discrepant chroms for {len(snp_indices)} SNPs from {orig_region} to {mapped_region}"
-                )
-                continue
-
-            # if there is any stretching or squashing of the region
-            # observed when mapping NCBI36 -> GRCh38
-            # TODO disallow skipping a version when remapping
-            if orig_range_len != mapped_range_len:
-                logger.warning(
-                    f"discrepant coords for {len(snp_indices)} SNPs from {orig_region}:{orig_start}-{orig_end} to {mapped_region}:{mapped_start}-{mapped_end}"
-                )
-                continue
-
-            # remap the SNPs
-            if mapping["mapped"]["strand"] == -1:
-                # flip and (optionally) complement since we're mapping to minus strand
-                diff_from_start = temp.loc[snp_indices, "pos"] - orig_start
-                temp.loc[snp_indices, "pos"] = mapped_end - diff_from_start
-
-                if complement_bases:
-                    temp.loc[snp_indices, "genotype"] = temp.loc[
-                        snp_indices, "genotype"
-                    ].apply(self._complement_bases)
-            else:
-                # mapping is on same (plus) strand, so just remap based on offset
-                offset = mapped_start - orig_start
-
-                # Adjust pos by offset based on sign of offset (avoids OverflowError with uint32)
-                temp.loc[snp_indices, "pos"] = (
-                    temp["pos"] - abs(offset) if offset < 0 else temp["pos"] + offset
-                )
-
-            # mark these SNPs as remapped
-            temp.loc[snp_indices, "remapped"] = True
-
-        return temp
-
-    def _complement_bases(self, genotype):
-        if pd.isnull(genotype):
-            return np.nan
-
-        complement = ""
-
-        for base in list(genotype):
-            if base == "A":
-                complement += "T"
-            elif base == "G":
-                complement += "C"
-            elif base == "C":
-                complement += "G"
-            elif base == "T":
-                complement += "A"
-            else:
-                complement += base
-
-        return complement
+    @staticmethod
+    def _remapper(task):
+        return _remap_chromosome(
+            task["snps"],
+            task["mappings"],
+            complement_bases=task["complement_bases"],
+        )
 
     def merge(
         self,

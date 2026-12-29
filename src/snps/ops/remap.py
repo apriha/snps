@@ -68,7 +68,7 @@ def _remap_chromosome(
             )
             continue
 
-        if mapped["strand"] == -1:
+        if original["strand"] != mapped["strand"]:
             frame.loc[rows, "pos"] = mapped_end - (frame.loc[rows, "pos"] - start)
             if complement_bases:
                 frame.loc[rows, "genotype"] = [

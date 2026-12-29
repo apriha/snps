@@ -12,7 +12,7 @@ from snps.resources._reference import ReferenceSequence
 
 
 class MappingEndpoint(TypedDict):
-    """Region on one side of an assembly mapping block, with inclusive coordinates."""
+    """Source or target region with 1-based chromosome positions, including both endpoints."""
 
     start: int
     end: int

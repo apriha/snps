@@ -61,10 +61,10 @@ class TestWriter(BaseSNPsTestCase):
                     self.assertEqual(getattr(snps, func_str)(), dest)
                 else:
                     self.assertEqual(getattr(snps, func_str)(filename), dest)
-                self.run_parsing_tests(dest, "generic")
+                self.run_parsing_tests(dest, "unknown")
 
     def test_to_csv(self):
-        self.run_writer_test("to_csv", output_file="generic_GRCh37.csv")
+        self.run_writer_test("to_csv", output_file="unknown_GRCh37.csv")
 
     def test_to_csv_filename(self):
         self.run_writer_test(
@@ -72,7 +72,7 @@ class TestWriter(BaseSNPsTestCase):
         )
 
     def test_to_tsv(self):
-        self.run_writer_test("to_tsv", output_file="generic_GRCh37.txt")
+        self.run_writer_test("to_tsv", output_file="unknown_GRCh37.txt")
 
     def test_to_tsv_filename(self):
         self.run_writer_test(
@@ -140,7 +140,7 @@ class TestWriter(BaseSNPsTestCase):
     def test_save_snps_false_positive_build(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             snps = SNPs("tests/input/generic.csv", output_dir=tmpdir)
-            output = os.path.join(tmpdir, "generic_GRCh37.txt")
+            output = os.path.join(tmpdir, "unknown_GRCh37.txt")
             self.assertEqual(snps.to_tsv(), output)
 
             s = ""
@@ -154,7 +154,7 @@ class TestWriter(BaseSNPsTestCase):
             with open(output, "w") as f:
                 f.write(s)
 
-            self.run_parsing_tests(output, "generic")
+            self.run_parsing_tests(output, "unknown")
 
     def test_save_snps_vcf_false_positive_build(self):
         with tempfile.TemporaryDirectory() as tmpdir1:
@@ -268,7 +268,7 @@ class TestWriter(BaseSNPsTestCase):
             with tempfile.TemporaryDirectory() as tmpdir1:
                 s = SNPs("tests/input/generic.csv", output_dir=tmpdir1)
 
-                output = os.path.join(tmpdir1, "generic_GRCh37.vcf")
+                output = os.path.join(tmpdir1, "unknown_GRCh37.vcf")
 
                 self.assertEqual(
                     s.to_vcf(
@@ -299,7 +299,7 @@ class TestWriter(BaseSNPsTestCase):
         with tempfile.TemporaryDirectory() as tmpdir1:
             s = SNPs(input_data.encode(), output_dir=tmpdir1)
 
-            output = os.path.join(tmpdir1, "generic_GRCh37.vcf")
+            output = os.path.join(tmpdir1, "unknown_GRCh37.vcf")
 
             self.assertEqual(s.to_vcf(), output)
 

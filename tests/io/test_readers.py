@@ -148,9 +148,9 @@ def test_detect_first_match_wins():
         (
             b"# rsid\tchromosome\tposition\tgenotype\n# converted from a vcf\n"
             b"rs1\t1\t101\tAA\n",
-            "generic",
+            "unknown",
         ),
-        (b"rs1\t2\t101\tAA\n", "generic"),
+        (b"rs1\t2\t101\tAA\n", "unknown"),
         (b"[Header]\nSANO CODIGO46\n[Data]\nSNP Name\tChr\tPosition\n", "Sano"),
         (b"[Header]\nCODIGO46\n[Data]\nSNP Name\tChr\tPosition\n", "Codigo46"),
         (b"[Header]\nother\n[Data]\nSNP Name\tChr\tPosition\n", "GSA"),
@@ -385,7 +385,7 @@ UNKNOWN_SOURCE = (
 
 def test_unknown_source_is_read_with_a_warning(caplog):
     d = read(UNKNOWN_SOURCE)
-    assert d["source"] == "generic"
+    assert d["source"] == "unknown"
     assert d["snps"].loc["rs1"].tolist() == ["1", 101, "AA"]
     assert "unknown source" in caplog.text
 

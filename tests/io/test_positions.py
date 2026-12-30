@@ -39,11 +39,11 @@ LAYOUTS = {
         "rs2\tchr1\t{pos}\tC/C\n",
     ),
     "generic-csv": (
-        ("generic",),
+        ("unknown",),
         "rsid,chromosome,position,genotype\nrs1,1,101,AA\nrs2,1,{pos},CC\n",
     ),
     "generic-tsv": (
-        ("generic",),
+        ("unknown",),
         "rsid\tchromosome\tposition\tgenotype\nrs1\t1\t101\tAA\nrs2\t1\t{pos}\tCC\n",
     ),
 }

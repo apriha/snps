@@ -120,7 +120,7 @@ def _headerless_rows():
         pytest.param(
             (INPUT / "generic_headerless.tsv").read_bytes(),
             "generic",
-            "generic",
+            "unknown",
             0,
             _headerless_rows(),
             id="generic-headerless-tsv",
@@ -167,7 +167,7 @@ def _headerless_rows():
             b"rs1\t1\t101\tAA\r\n"
             b"rs2\t1\t102\tCC\r\n",
             "generic_comments",
-            "generic",
+            "unknown",
             0,
             [("rs1", "1", 101, "AA"), ("rs2", "1", 102, "CC")],
             id="generic-column-comment-after-blank-lines",

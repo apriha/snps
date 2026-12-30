@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from snps.io.readers._registry import Header, ParsedData, ParseInput, ReaderFormat
 from snps.io.readers._table import TableLayout, read_table
-from snps.io.readers.generic import LAYOUTS
+from snps.io.readers.generic import LAYOUTS, _source
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +36,6 @@ def _detect(header: Header) -> bool:
     return bool(lines) and (
         _has_column_row(header) or _COLUMNS.fullmatch(lines[-1]) is not None
     )
-
-
-def _source(header: Header) -> str:
-    return "generic"
 
 
 def _parse(parse_input: ParseInput) -> ParsedData:

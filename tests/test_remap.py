@@ -87,6 +87,56 @@ def test_first_eligible_block_per_row(complement: bool, calls: list[str]) -> Non
     pd.testing.assert_frame_equal(report.unmapped, unplaced, check_index_type=True)
 
 
+def test_nested_and_equal_start_blocks() -> None:
+    frame = create_snp_df(
+        [f"rs{i}" for i in range(1, 9)],
+        ["1"] * 8,
+        [9, 10, 11, 12, 13, 13, 14, 15],
+        ["AA"] * 8,
+    )
+    blocks = [
+        _block(11, 12, 41, 42),
+        _block(12, 14, 90, 92, chrom="2"),
+        _block(10, 13, 20, 23),
+        _block(10, 14, 90, 99),
+        _block(10, 14, 50, 54),
+    ]
+    resources = FakeResources(assembly_mapping_data={"1": {"mappings": blocks}})
+    mapped = remap(SNPData(frame, build=37), 38, resources=resources)
+
+    assert isinstance(mapped, SNPData)
+    assert mapped.frame.index.tolist() == ["rs2", "rs5", "rs6", "rs3", "rs4", "rs7"]
+    assert mapped.frame.pos.tolist() == [20, 23, 23, 41, 42, 54]
+
+
+def test_offsets_at_position_limits() -> None:
+    last = 2**32 - 1
+    frame = create_snp_df(
+        ["rs1", "rs2", "rs3"], ["1"] * 3, [last - 2, last - 1, last], ["A", "C", "T"]
+    )
+    blocks = [
+        _block(last - 2, last - 2, 1, 1),
+        _block(last - 1, last, last - 1, last, strand=-1),
+    ]
+    resources = FakeResources(assembly_mapping_data={"1": {"mappings": blocks}})
+    mapped = remap(SNPData(frame, build=37), 38, resources=resources)
+
+    assert isinstance(mapped, SNPData)
+    expected = create_snp_df(
+        ["rs1", "rs3", "rs2"], ["1"] * 3, [1, last - 1, last], ["A", "A", "G"]
+    )
+    pd.testing.assert_frame_equal(mapped.frame, expected)
+
+
+@pytest.mark.parametrize(("strand", "target"), [(1, 2**32 + 1), (-1, 2**32), (-1, -1)])
+def test_mapped_position_overflow(strand: Literal[-1, 1], target: int) -> None:
+    frame = create_snp_df(["rs1"], ["1"], [1], ["AG"])
+    block = _block(1, 1, target, target, strand=strand)
+    resources = FakeResources(assembly_mapping_data={"1": {"mappings": [block]}})
+    with pytest.raises(OverflowError):
+        remap(SNPData(frame, build=37), 38, resources=resources)
+
+
 @pytest.mark.parametrize(("source", "target"), [(0, 37), (37, 0), (39, 38), (36, 35)])
 @pytest.mark.parametrize("return_report", [False, True])
 def test_invalid_build(source: int, target: int, return_report: bool) -> None:

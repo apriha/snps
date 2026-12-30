@@ -21,6 +21,7 @@ Listed in alphabetical order.
 | Castedo Ellerman | [@castedo](https://github.com/castedo) |
 | Gerard Manning | [@GerardManning](https://github.com/GerardManning) |
 | Julian Runnels | [@JulianRunnels](https://github.com/JulianRunnels) |
+| Junhao Chen | [@yisuanwang](https://github.com/yisuanwang) |
 | Kevin Arvai | [@arvkevi](https://github.com/arvkevi) |
 | Phil Palmer | [@PhilPalmer](https://github.com/PhilPalmer) |
 | Yoan Bouzin | |

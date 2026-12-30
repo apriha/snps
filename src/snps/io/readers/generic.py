@@ -64,4 +64,8 @@ def _parse(parse_input: ParseInput) -> ParsedData:
     return ParsedData(read_table(parse_input.source, *layouts))
 
 
-FORMAT = ReaderFormat(name="generic", detect=_detect, parse=_parse)
+def _source(header: Header) -> str:
+    return "unknown"
+
+
+FORMAT = ReaderFormat(name="generic", detect=_detect, parse=_parse, source=_source)

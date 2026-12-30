@@ -220,33 +220,33 @@ CASES = (
         "FTDNA",
         partial(homozygous_snps, 110),
     ),
-    ReadCase("generic_csv", "generic.csv", "generic", generic_snps),
-    ReadCase("generic_tsv", "generic.tsv", "generic", generic_snps),
-    ReadCase("generic_comments", "generic_comments.txt", "generic", generic_snps),
+    ReadCase("generic_csv", "generic.csv", "unknown", generic_snps),
+    ReadCase("generic_tsv", "generic.tsv", "unknown", generic_snps),
+    ReadCase("generic_comments", "generic_comments.txt", "unknown", generic_snps),
     ReadCase(
         "generic_comments_header_row",
         "generic_comments_header_row.txt",
-        "generic",
+        "unknown",
         generic_snps,
     ),
     ReadCase(
         "generic_comments_header_row_crlf",
         partial(_with_line_ending, "generic_comments_header_row.txt", b"\r\n"),
-        "generic",
+        "unknown",
         generic_snps,
     ),
     ReadCase(
-        "generic_extra_column", "generic_extra_column.tsv", "generic", generic_snps
+        "generic_extra_column", "generic_extra_column.tsv", "unknown", generic_snps
     ),
     ReadCase(
-        "generic_header_comment", "generic_header_comment.tsv", "generic", generic_snps
+        "generic_header_comment", "generic_header_comment.tsv", "unknown", generic_snps
     ),
-    ReadCase("generic_multi_rsid", "generic_multi_rsid.tsv", "generic", generic_snps),
-    ReadCase("generic_no_header", "generic_no_header.tsv", "generic", generic_snps),
+    ReadCase("generic_multi_rsid", "generic_multi_rsid.tsv", "unknown", generic_snps),
+    ReadCase("generic_no_header", "generic_no_header.tsv", "unknown", generic_snps),
     ReadCase(
         "generic_non_standard_columns",
         "generic_non_standard_columns.tsv",
-        "generic",
+        "unknown",
         generic_snps,
     ),
     ReadCase("genes_for_good", "genesforgood.txt", "GenesForGood", generic_snps),

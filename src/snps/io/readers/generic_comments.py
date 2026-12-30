@@ -39,7 +39,7 @@ def _detect(header: Header) -> bool:
 
 
 def _source(header: Header) -> str:
-    return "generic"
+    return "unknown"
 
 
 def _parse(parse_input: ParseInput) -> ParsedData:

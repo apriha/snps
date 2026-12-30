@@ -267,7 +267,7 @@ class TestSnps(BaseSNPsTestCase):
         self.assertDictEqual(
             s.summary,
             {
-                "source": "generic",
+                "source": "unknown",
                 "assembly": "GRCh38",
                 "build": 38,
                 "build_detected": True,
@@ -335,7 +335,7 @@ class TestSnps(BaseSNPsTestCase):
 
     def test_only_detect_source(self):
         s = SNPs("tests/input/generic.csv", only_detect_source=True)
-        self.assertEqual(s.source, "generic")
+        self.assertEqual(s.source, "unknown")
         self.assertEqual(s.count, 0)
 
     def _run_remap_test(self, f, mappings):
@@ -524,13 +524,13 @@ class TestSnps(BaseSNPsTestCase):
     def test_save_source(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             s = SNPs("tests/input/GRCh38.csv", output_dir=tmpdir)
-            dest = os.path.join(tmpdir, "generic_GRCh38.txt")
+            dest = os.path.join(tmpdir, "unknown_GRCh38.txt")
             self.assertEqual(s.to_tsv(), dest)
             snps = SNPs(dest)
             self.assertEqual(snps.build, 38)
             self.assertTrue(snps.build_detected)
-            self.assertEqual(snps.source, "generic")
-            self.assertListEqual(snps._source, ["generic"])
+            self.assertEqual(snps.source, "unknown")
+            self.assertListEqual(snps._source, ["unknown"])
             self.assert_frame_equal_with_string_index(
                 snps.snps, self.snps_GRCh38(), check_exact=True
             )
@@ -589,8 +589,8 @@ class TestSnps(BaseSNPsTestCase):
 
     def test_source(self):
         s = SNPs("tests/input/generic.csv")
-        self.assertEqual(s.source, "generic")
-        self.assertEqual(s._source, ["generic"])
+        self.assertEqual(s.source, "unknown")
+        self.assertEqual(s._source, ["unknown"])
 
     def test_source_no_snps(self):
         for snps in self.empty_snps():
@@ -809,15 +809,15 @@ class TestSNPsMerge(TestSnps):
     def test_source_snps(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             s = SNPs("tests/input/GRCh37.csv", output_dir=tmpdir)
-            self.assertEqual(s.source, "generic")
+            self.assertEqual(s.source, "unknown")
             results = s.merge((SNPs("tests/input/23andme.txt"),))
-            self.assertEqual(s.source, "generic, 23andMe")
-            self.assertListEqual(s._source, ["generic", "23andMe"])
-            dest = os.path.join(tmpdir, "generic__23andMe_GRCh37.txt")
+            self.assertEqual(s.source, "unknown, 23andMe")
+            self.assertListEqual(s._source, ["unknown", "23andMe"])
+            dest = os.path.join(tmpdir, "unknown__23andMe_GRCh37.txt")
             self.assertEqual(s.to_tsv(), dest)
             s = SNPs(dest)
-            self.assertEqual(s.source, "generic, 23andMe")
-            self.assertListEqual(s._source, ["generic", "23andMe"])
+            self.assertEqual(s.source, "unknown, 23andMe")
+            self.assertListEqual(s._source, ["unknown", "23andMe"])
             self.assert_frame_equal_with_string_index(s.snps, s.snps, check_exact=True)
             self.assert_results(results, [{"merged": True}])
 
@@ -829,8 +829,8 @@ class TestSNPsMerge(TestSnps):
         self.assert_frame_equal_with_string_index(
             s.snps, self.snps_GRCh37(), check_exact=True
         )
-        self.assertEqual(s.source, "generic, generic")
-        self.assertListEqual(s._source, ["generic", "generic"])
+        self.assertEqual(s.source, "unknown, unknown")
+        self.assertListEqual(s._source, ["unknown", "unknown"])
         self.assert_results(
             results,
             [
@@ -850,8 +850,8 @@ class TestSNPsMerge(TestSnps):
         s2 = SNPs("tests/input/23andme.txt")
         s = SNPs()
         s.merge([s1, s2])
-        self.assertEqual(s.source, "generic, 23andMe")
-        self.assertEqual(s1.source, "generic")
+        self.assertEqual(s.source, "unknown, 23andMe")
+        self.assertEqual(s1.source, "unknown")
         self.assertEqual(s2.source, "23andMe")
 
     def test_sort_merged_input_unchanged(self):
@@ -1330,12 +1330,12 @@ class TestDeprecatedMethods(TestSnps):
         def f():
             with tempfile.TemporaryDirectory() as tmpdir:
                 snps = SNPs("tests/input/generic.csv", output_dir=tmpdir)
-                dest = os.path.join(tmpdir, "generic_GRCh37.csv")
+                dest = os.path.join(tmpdir, "unknown_GRCh37.csv")
                 self.assertEqual(
                     snps.save_snps(sep=","),
                     dest,
                 )
-                self.run_parsing_tests(dest, "generic")
+                self.run_parsing_tests(dest, "unknown")
 
         self.run_deprecated_test(
             f,
@@ -1346,12 +1346,12 @@ class TestDeprecatedMethods(TestSnps):
         def f():
             with tempfile.TemporaryDirectory() as tmpdir:
                 snps = SNPs("tests/input/generic.csv", output_dir=tmpdir)
-                dest = os.path.join(tmpdir, "generic_GRCh37.csv")
+                dest = os.path.join(tmpdir, "unknown_GRCh37.csv")
                 self.assertEqual(
                     snps.save(sep=","),
                     dest,
                 )
-                self.run_parsing_tests(dest, "generic")
+                self.run_parsing_tests(dest, "unknown")
 
         self.run_deprecated_test(
             f, "Method `save` has been replaced by `to_csv`, `to_tsv`, and `to_vcf`."
@@ -1387,7 +1387,7 @@ class TestDeprecatedMethods(TestSnps):
             self.assertDictEqual(
                 s.get_summary(),
                 {
-                    "source": "generic",
+                    "source": "unknown",
                     "assembly": "GRCh38",
                     "build": 38,
                     "build_detected": True,

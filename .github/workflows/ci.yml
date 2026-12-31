@@ -160,10 +160,9 @@ jobs:
         pytest tests README.md
 
   # Weekly live integration tests rotate through all OS/Python combinations.
-  # PRs and pushes to main use Ubuntu when macOS is scheduled.
   live-matrix:
     needs: [lint-format, build-docs]
-    if: ${{ github.repository == 'apriha/snps' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main')) }}
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     outputs:
       os: ${{ steps.pick.outputs.os }}
@@ -179,9 +178,6 @@ jobs:
         idx=$(( 10#$(date -u +%V) % n ))
         os="${oses[$(( idx / ${#pys[@]} ))]}"
         py="${pys[$(( idx % ${#pys[@]} ))]}"
-        if [[ "$GITHUB_EVENT_NAME" != schedule && "$os" == macos-latest ]]; then
-          os=ubuntu-latest
-        fi
         echo "Selected for this week: $os / Python $py"
         echo "os=$os" >> "$GITHUB_OUTPUT"
         echo "python-version=$py" >> "$GITHUB_OUTPUT"

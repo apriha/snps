@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import cast
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from snps.constants import PAR_REGIONS
@@ -69,19 +70,26 @@ def _allele_key(genotype: str) -> str:
     return genotype
 
 
-def _representative(
-    rows: Sequence[int], genotypes: list[str | None], phased: list[bool]
-) -> tuple[int | None, bool]:
-    """Return the representative row and phase, or no row for a conflict."""
-    calls = [(gt, i) for i in rows if (gt := genotypes[i]) is not None]
-    if not calls:
-        return rows[0], False
-    if len({_allele_key(gt) for gt, _ in calls}) > 1:
-        return None, False
-    ordered = [i for _, i in calls if phased[i]]
-    if len({genotypes[i] for i in ordered}) == 1:
-        return ordered[0], True
-    return min(calls)[1], False
+def _allele_keys(calls: pd.Series[str]) -> npt.NDArray[np.object_]:
+    codes, labels = pd.factorize(calls)
+    # Missing observations have code -1.
+    keys = np.array([_allele_key(gt) for gt in labels] + [None], dtype=object)
+    return keys[codes]
+
+
+def _resolve_calls(
+    first: pd.Series[str],
+    second: pd.Series[str],
+    *,
+    inherited: npt.NDArray[np.bool_] | None,
+) -> tuple[npt.NDArray[np.bool_], npt.NDArray[np.bool_]]:
+    """Return fill and conflict masks for calls paired by row at the same locus."""
+    missing = first.isna().to_numpy()
+    called = second.notna().to_numpy()
+    conflicts = ~missing & called & (_allele_keys(first) != _allele_keys(second))
+    if inherited is not None:
+        conflicts |= inherited
+    return missing & called & ~conflicts, conflicts
 
 
 def deduplicate_rsids(
@@ -100,63 +108,71 @@ def deduplicate_rsids(
     ValueError
         If the same rsID occurs at different coordinates.
     """
+    cleaned, removed = _deduplicate_rsids(data)
+    return CleanStepResult(cleaned, {"duplicate": data.frame.iloc[removed]})
+
+
+def _deduplicate_rsids(data: SNPData) -> tuple[SNPData, npt.NDArray[np.intp]]:
+    """Return resolved data and the original row numbers for the duplicate report."""
     frame = data._frame
     if frame.index.is_unique:
-        return CleanStepResult(data, {"duplicate": data.frame.iloc[:0]})
+        return data, np.empty(0, dtype=np.intp)
 
     repeated = frame.index.duplicated(keep=False)
     positions = np.flatnonzero(repeated)
     observations = frame.iloc[positions]
-    chrom = observations["chrom"].tolist()
-    pos = observations["pos"].tolist()
-    genotypes = [None if pd.isna(gt) else gt for gt in observations["genotype"]]
-    phased = observations["phased"].tolist()
+    groups, rsids = pd.factorize(observations.index)
+    first = np.flatnonzero(~observations.index.duplicated())
+    different = np.zeros(len(groups), dtype=bool)
+    for column in ("chrom", "pos"):
+        values = observations[column].to_numpy()
+        different |= values != values[first][groups]
+    if different.any():
+        rsid = rsids[int(np.min(groups[different]))]
+        raise ValueError(f"Conflicting chromosome or position for {rsid}")
+
+    grouped = observations.groupby(groups, sort=False, observed=True)
     prior = (
-        observations["genotype_conflicted"].to_numpy()
+        grouped["genotype_conflicted"].transform("any").to_numpy()
         if "genotype_conflicted" in frame
         else None
     )
+    genotypes = observations["genotype"].astype(object)
+    first_calls = grouped["genotype"].transform("first")
+    fill, conflicted = _resolve_calls(genotypes, first_calls, inherited=prior)
+    conflicts = np.zeros(len(first), dtype=bool)
+    conflicts[groups[conflicted]] = True
 
-    groups: dict[str, list[int]] = defaultdict(list)
-    for i, rsid in enumerate(observations.index):
-        groups[rsid].append(i)
-
-    keep = ~repeated
+    # Keep the first phased call if all phased calls agree on allele order.
+    # Otherwise choose the alphabetically first observed genotype,
+    # regardless of category order.
+    phased = observations["phased"].to_numpy()
+    ordered = genotypes.where(phased).groupby(groups, sort=False, observed=True)
+    phases = (ordered.nunique().to_numpy() == 1) & ~conflicts
+    ranks, labels = pd.factorize(genotypes, sort=True)
+    ranks[fill | (phases[groups] & ~phased)] = len(labels)
+    ranked = pd.Series(ranks).groupby(groups, sort=False, observed=True)
+    representatives = ranked.idxmin().to_numpy()
     report = np.ones(len(observations), dtype=bool)
-    representatives = []
-    phases = []
-    conflicts = []
-    for rsid, rows in groups.items():
-        if len({(chrom[i], pos[i]) for i in rows}) > 1:
-            raise ValueError(f"Conflicting chromosome or position for {rsid}")
-        keep[positions[rows[0]]] = True
-        if prior is not None and prior[rows].any():
-            representative, phase = None, False
-        else:
-            representative, phase = _representative(rows, genotypes, phased)
-        if representative is not None:
-            report[representative] = False
-        representatives.append(rows[0] if representative is None else representative)
-        phases.append(phase)
-        conflicts.append(representative is None)
+    report[representatives[~conflicts]] = False
 
     # Put each representative at its group's first occurrence, even for interleaved IDs.
+    keep = ~repeated
+    keep[positions[first]] = True
     selected = np.flatnonzero(keep)
     resolved = repeated[selected]
-    selected[resolved] = positions[representatives]
+    selected[resolved] = positions[np.where(conflicts, first, representatives)]
     cleaned = frame.iloc[selected]
     cleaned.loc[resolved, "phased"] = phases
     if "phase_set" in cleaned:
         cleaned.loc[resolved & ~cleaned["phased"], "phase_set"] = pd.NA
-    if any(conflicts):
+    if conflicts.any():
         if "genotype_conflicted" not in cleaned:
             cleaned["genotype_conflicted"] = False
         cleaned.loc[resolved, "genotype_conflicted"] = conflicts
         cleaned.loc[cleaned["genotype_conflicted"] & resolved, "genotype"] = None
 
-    return CleanStepResult(
-        data.with_frame(cleaned), {"duplicate": data.frame.iloc[positions[report]]}
-    )
+    return data.with_frame(cleaned), positions[report]
 
 
 def _legacy_deduplicate_rsids(

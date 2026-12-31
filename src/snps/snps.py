@@ -23,6 +23,8 @@ from snps.ops.clean import (
     cleaning_steps,
     par_lookup_order,
 )
+from snps.ops.merge import MergeError as _MergeError
+from snps.ops.merge import _merge_pair
 from snps.ops.qc import compute_cluster_overlap, identify_low_quality_snps
 from snps.ops.remap import _remap_chromosome
 from snps.ops.sex import determine_sex
@@ -1167,15 +1169,6 @@ class SNPs:
                 )
                 s.remap(self.build)
 
-        def merge_properties(s):
-            if not s.build_detected:
-                # can no longer assume build has been detected for all SNPs after merge
-                self._data = replace(self._data, build_detected=False)
-
-            self._data = replace(
-                self._data, source=self._data.source + tuple(s._data.source)
-            )
-
         def merge_dfs(s):
             # append dataframes created when a ``SNPs`` object is instantiated
             self._duplicate = pd.concat([self.duplicate, s.duplicate])
@@ -1183,128 +1176,6 @@ class SNPs:
             self._heterozygous_MT = pd.concat([self.heterozygous_MT, s.heterozygous_MT])
             self._discrepant_vcf_position = pd.concat(
                 [self.discrepant_vcf_position, s.discrepant_vcf_position]
-            )
-
-        def merge_snps(s, positions_threshold, genotypes_threshold, merge_chrom):
-            # merge SNPs, identifying those with discrepant positions and genotypes; update NAs
-
-            # identify common SNPs (i.e., any rsids being added that already exist in self.snps)
-            df = (
-                self.snps.merge(
-                    s.snps,
-                    how="inner",
-                    left_index=True,
-                    right_index=True,
-                    suffixes=("", "_added"),
-                )
-                if not merge_chrom
-                else self.snps.loc[self.snps.chrom == merge_chrom].merge(
-                    s.snps.loc[s.snps.chrom == merge_chrom],
-                    how="inner",
-                    left_index=True,
-                    right_index=True,
-                    suffixes=("", "_added"),
-                )
-            )
-
-            common_rsids = df.index
-
-            discrepant_positions = df.loc[
-                (df.chrom != df.chrom_added) | (df.pos != df.pos_added)
-            ]
-
-            if len(discrepant_positions) >= positions_threshold:
-                logger.warning(
-                    "Too many SNPs differ in position; ensure SNPs have same build"
-                )
-                return (False,)
-
-            # remove null genotypes
-            df = df.loc[~df.genotype.isnull() & ~df.genotype_added.isnull()]
-
-            # discrepant genotypes are where alleles are not equivalent (i.e., alleles are not the
-            # same and not swapped)
-            discrepant_genotypes = df.loc[
-                (df.genotype.str.len() != df.genotype_added.str.len())
-                | (
-                    (df.genotype.str.len() == 1)
-                    & (df.genotype_added.str.len() == 1)
-                    & (df.genotype != df.genotype_added)
-                )
-                | (
-                    (df.genotype.str.len() == 2)
-                    & (df.genotype_added.str.len() == 2)
-                    & ~(
-                        (df.genotype.str[0] == df.genotype_added.str[0])
-                        & (df.genotype.str[1] == df.genotype_added.str[1])
-                    )
-                    & ~(
-                        (df.genotype.str[0] == df.genotype_added.str[1])
-                        & (df.genotype.str[1] == df.genotype_added.str[0])
-                    )
-                )
-            ]
-
-            if len(discrepant_genotypes) >= genotypes_threshold:
-                logger.warning(
-                    "Too many SNPs differ in their genotype; ensure file is for same "
-                    "individual"
-                )
-                return (False,)
-
-            # add new SNPs
-            added = (
-                s._snps
-                if not merge_chrom
-                else s._snps.loc[s._snps.chrom == merge_chrom]
-            )
-            # a SNP called in both inputs stays phased only if it is phased in both; a
-            # no-call (phase null here) takes the phase of the genotype that fills it
-            current = self._snps
-            unphased = added.index[~added["phased"] & added["genotype"].notna()]
-            phase = (current["phased"] & ~current.index.isin(unphased)).where(
-                current["genotype"].notna()
-            )
-            combined = current.assign(phased=phase).combine_first(added)
-            # combine_first converts position to float64, so convert it back to uint32
-            combined["pos"] = combined["pos"].astype(np.uint32)
-
-            if 0 < len(discrepant_positions) < positions_threshold:
-                logger.warning(
-                    f"{str(len(discrepant_positions))} SNP positions were discrepant; keeping original positions"
-                )
-
-            if 0 < len(discrepant_genotypes) < genotypes_threshold:
-                logger.warning(
-                    f"{str(len(discrepant_genotypes))} SNP genotypes were discrepant; marking those as null"
-                )
-
-            # set discrepant genotypes to null
-            combined.loc[discrepant_genotypes.index, "genotype"] = np.nan
-            # a no-call is never phased
-            combined["phased"] = (
-                combined["phased"].fillna(False).astype(bool)
-                & combined["genotype"].notna()
-            )
-
-            self._snps = combined
-
-            # append discrepant positions dataframe
-            self._discrepant_merge_positions = pd.concat(
-                [self._discrepant_merge_positions, discrepant_positions], sort=True
-            )
-            # append discrepant genotypes dataframe
-            self._discrepant_merge_genotypes = pd.concat(
-                [self._discrepant_merge_genotypes, discrepant_genotypes], sort=True
-            )
-
-            return (
-                True,
-                {
-                    "common_rsids": common_rsids,
-                    "discrepant_position_rsids": discrepant_positions.index,
-                    "discrepant_genotype_rsids": discrepant_genotypes.index,
-                },
             )
 
         results = []
@@ -1337,20 +1208,43 @@ class SNPs:
                         f"{snps_object.__repr__()} has Build {snps_object.build}; this SNPs object has Build {self.build}"
                     )
 
-                merged, *extra = merge_snps(
-                    snps_object,
-                    discrepant_positions_threshold,
-                    discrepant_genotypes_threshold,
-                    chrom,
+                try:
+                    self._data, details = _merge_pair(
+                        self._data,
+                        snps_object._data,
+                        discrepant_positions_threshold=discrepant_positions_threshold,
+                        discrepant_genotypes_threshold=discrepant_genotypes_threshold,
+                        chrom=chrom or None,
+                        return_report=True,
+                    )
+                except _MergeError as error:
+                    logger.warning(str(error))
+                    results.append(d)
+                    continue
+
+                common_rsids, position_rows, genotype_rows = details
+                if 0 < len(position_rows) < discrepant_positions_threshold:
+                    logger.warning(
+                        f"{len(position_rows)} SNP positions were discrepant; keeping original positions"
+                    )
+                if 0 < len(genotype_rows) < discrepant_genotypes_threshold:
+                    logger.warning(
+                        f"{len(genotype_rows)} SNP genotypes were discrepant; marking those as null"
+                    )
+
+                self._discrepant_merge_positions = pd.concat(
+                    [self._discrepant_merge_positions, position_rows], sort=True
                 )
-
-                if merged:
-                    merge_properties(snps_object)
-                    merge_dfs(snps_object)
-                    self.sort()
-
-                    d.update({"merged": True})
-                    d.update(extra[0])
+                self._discrepant_merge_genotypes = pd.concat(
+                    [self._discrepant_merge_genotypes, genotype_rows], sort=True
+                )
+                merge_dfs(snps_object)
+                d.update(
+                    merged=True,
+                    common_rsids=common_rsids,
+                    discrepant_position_rsids=position_rows.index,
+                    discrepant_genotype_rsids=genotype_rows.index,
+                )
 
             results.append(d)
 

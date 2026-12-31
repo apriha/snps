@@ -6,9 +6,11 @@ result unchanged.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import pandas as pd
+from pandas.api.types import is_integer
 
 from snps.data import SNPData, _copy_index
 
@@ -120,3 +122,139 @@ class RemapReport:
     def unmapped(self) -> pd.DataFrame:
         """Return the excluded rows with their original coordinates."""
         return _copy_report(self._unmapped)
+
+
+_InputSummary = tuple[tuple[str, ...], pd.Index, int, int]
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class MergeReport:
+    """Overlap and discrepancies between each input and the data merged so far.
+
+    The ``input_index`` column links discrepancies to rows in ``summary``.
+    Columns ending in ``_added`` hold the incoming dataset's observations.
+    The first input has zero counts.
+
+    Both discrepancy methods return copies in input order, indexed by
+    rsID. Empty results retain all columns.
+    """
+
+    _inputs: tuple[_InputSummary, ...]
+    _discrepant_positions: pd.DataFrame
+    _discrepant_genotypes: pd.DataFrame
+
+    def __init__(
+        self,
+        inputs: Sequence[_InputSummary],
+        discrepant_positions: pd.DataFrame,
+        discrepant_genotypes: pd.DataFrame,
+    ) -> None:
+        owned = tuple(
+            (
+                tuple(source),
+                pd.Index(common, dtype="str", name="rsid", copy=True),
+                positions,
+                conflicts,
+            )
+            for source, common, positions, conflicts in inputs
+        )
+        object.__setattr__(self, "_inputs", owned)
+        object.__setattr__(
+            self, "_discrepant_positions", _copy_report(discrepant_positions)
+        )
+        object.__setattr__(
+            self, "_discrepant_genotypes", _copy_report(discrepant_genotypes)
+        )
+
+    @property
+    def summary(self) -> pd.DataFrame:
+        """Return one row per dataset in input order.
+
+        ``source`` holds the input's tuple of source labels. ``common_count``
+        counts the rsIDs returned by ``common_rsids``. The remaining columns
+        count rsIDs in each discrepancy table for that input.
+        """
+        return pd.DataFrame(
+            [
+                (source, len(common), positions, conflicts)
+                for source, common, positions, conflicts in self._inputs
+            ],
+            columns=[
+                "source",
+                "common_count",
+                "position_discrepancies",
+                "genotype_conflicts",
+            ],
+        ).rename_axis("input_index")
+
+    def _validate_input_index(self, input_index: int) -> int:
+        if not is_integer(input_index):
+            raise TypeError("input_index must be an integer")
+        if not 0 <= input_index < len(self._inputs):
+            raise IndexError("input_index out of range")
+        return int(input_index)
+
+    def common_rsids(self, input_index: int) -> pd.Index:
+        """Return the rsIDs shared with the data merged before this input.
+
+        Shared rsIDs include those with missing calls or different positions.
+
+        Parameters
+        ----------
+        input_index : int
+            Zero-based position of the input dataset.
+
+        Returns
+        -------
+        pandas.Index
+            Shared rsIDs in the order of the previously merged data.
+            The index is empty for the first input.
+
+        Raises
+        ------
+        TypeError
+            If the index is a boolean or is not an integer.
+        IndexError
+            If the index is negative or outside the input sequence.
+        """
+        index = self._validate_input_index(input_index)
+        return _copy_index(self._inputs[index][1])
+
+    def _select_discrepancies(
+        self, table: pd.DataFrame, input_index: int | None
+    ) -> pd.DataFrame:
+        if input_index is not None:
+            index = self._validate_input_index(input_index)
+            # Discrepancy rows are grouped in input order.
+            input_indices = table["input_index"].to_numpy()
+            start, stop = input_indices.searchsorted([index, index + 1])
+            table = table.iloc[start:stop]
+        return _copy_report(table)
+
+    def discrepant_positions(self, *, input_index: int | None = None) -> pd.DataFrame:
+        """Return observations with different chromosomes or positions.
+
+        Parameters
+        ----------
+        input_index : int or None
+            Zero-based position of the input dataset, or ``None`` for all inputs.
+
+        Returns
+        -------
+        pandas.DataFrame
+        """
+        return self._select_discrepancies(self._discrepant_positions, input_index)
+
+    def discrepant_genotypes(self, *, input_index: int | None = None) -> pd.DataFrame:
+        """Return observations with conflicting calls.
+
+        Parameters
+        ----------
+        input_index : int or None
+            Zero-based position of the input dataset, or ``None`` for all inputs.
+
+        Returns
+        -------
+        pandas.DataFrame
+        """
+        return self._select_discrepancies(self._discrepant_genotypes, input_index)

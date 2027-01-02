@@ -124,7 +124,7 @@ class RemapReport:
         return _copy_report(self._unmapped)
 
 
-_InputSummary = tuple[tuple[str, ...], pd.Index, int, int]
+_InputSummary = tuple[tuple[str, ...], pd.Index, int, float | None, int, int]
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -133,7 +133,6 @@ class MergeReport:
 
     The ``input_index`` column links discrepancies to rows in ``summary``.
     Columns ending in ``_added`` hold the incoming dataset's observations.
-    The first input has zero counts.
 
     Both discrepancy methods return copies in input order, indexed by
     rsID. Empty results retain all columns.
@@ -153,10 +152,12 @@ class MergeReport:
             (
                 tuple(source),
                 pd.Index(common, dtype="str", name="rsid", copy=True),
+                compared,
+                concordance,
                 positions,
                 conflicts,
             )
-            for source, common, positions, conflicts in inputs
+            for source, common, compared, concordance, positions, conflicts in inputs
         )
         object.__setattr__(self, "_inputs", owned)
         object.__setattr__(
@@ -170,22 +171,42 @@ class MergeReport:
     def summary(self) -> pd.DataFrame:
         """Return one row per dataset in input order.
 
-        ``source`` holds the input's tuple of source labels. ``common_count``
-        counts the rsIDs returned by ``common_rsids``. The remaining columns
-        count rsIDs in each discrepancy table for that input.
+        Returns
+        -------
+        pandas.DataFrame
+            Indexed by zero-based ``input_index``, including empty inputs.
+            All counts represent distinct rsIDs per input.
+
+            - ``source`` — Source labels for this input.
+            - ``common_count`` — rsIDs shared with earlier inputs, including
+              missing calls and position discrepancies.
+            - ``compared_count`` — rsIDs with comparable genotypes in both
+              this input and the accumulated data.
+            - ``concordance`` — Fraction of compared genotypes that agree,
+              ignoring allele order. Missing when ``compared_count`` is zero.
+            - ``position_discrepancy_count`` — rsIDs newly excluded because
+              their chromosomes or positions disagree.
+            - ``genotype_discrepancy_count`` — rsIDs with newly detected
+              genotype discrepancies at a single location.
         """
-        return pd.DataFrame(
-            [
-                (source, len(common), positions, conflicts)
-                for source, common, positions, conflicts in self._inputs
-            ],
-            columns=[
-                "source",
-                "common_count",
-                "position_discrepancies",
-                "genotype_conflicts",
-            ],
-        ).rename_axis("input_index")
+        return (
+            pd.DataFrame(
+                [
+                    (source, len(common), compared, concordance, positions, conflicts)
+                    for source, common, compared, concordance, positions, conflicts in self._inputs
+                ],
+                columns=[
+                    "source",
+                    "common_count",
+                    "compared_count",
+                    "concordance",
+                    "position_discrepancy_count",
+                    "genotype_discrepancy_count",
+                ],
+            )
+            .astype({"concordance": "Float64"})
+            .rename_axis("input_index")
+        )
 
     def _validate_input_index(self, input_index: int) -> int:
         if not is_integer(input_index):
@@ -197,7 +218,9 @@ class MergeReport:
     def common_rsids(self, input_index: int) -> pd.Index:
         """Return the rsIDs shared with the data merged before this input.
 
-        Shared rsIDs include those with missing calls or different positions.
+        Count a shared rsID once at its first occurrence, including missing
+        calls and unresolved locations. An inherited exclusion alone adds
+        no observation.
 
         Parameters
         ----------
@@ -232,7 +255,10 @@ class MergeReport:
         return _copy_report(table)
 
     def discrepant_positions(self, *, input_index: int | None = None) -> pd.DataFrame:
-        """Return observations with different chromosomes or positions.
+        """Return one pair of observations per newly excluded rsID.
+
+        Each pair shows the first location and the first conflicting
+        location on the target build.
 
         Parameters
         ----------
@@ -246,7 +272,13 @@ class MergeReport:
         return self._select_discrepancies(self._discrepant_positions, input_index)
 
     def discrepant_genotypes(self, *, input_index: int | None = None) -> pd.DataFrame:
-        """Return observations with conflicting calls.
+        """Return pairs of conflicting genotype calls at the same location.
+
+        Within an input, pair the first non-missing call with each later
+        conflicting call using the original coordinates and genotypes.
+        Across inputs, show the first disagreement on the target build.
+
+        An rsID may appear in multiple rows.
 
         Parameters
         ----------

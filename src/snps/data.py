@@ -118,6 +118,7 @@ class SNPData:
     build_detected: bool = False
     build_original: int = 0
     source: tuple[str, ...] = ()
+    _unresolved_rsids: frozenset[str] = field(default_factory=frozenset, repr=False)
 
     def __post_init__(self) -> None:
         frame = self._frame
